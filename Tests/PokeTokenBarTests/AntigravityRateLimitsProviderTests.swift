@@ -376,6 +376,61 @@ final class AntigravityRateLimitsProviderTests: XCTestCase {
         }
         XCTAssertEqual(MockOAuthURLProtocol.requestCount, 2)
     }
+
+    func testQuota403RefreshesTokenWhenFallbackIsUnavailable() async throws {
+        AppEnv.allowLiveFetchForTesting = true
+        defer { AppEnv.allowLiveFetchForTesting = false }
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ptb-test-403-token-refresh-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let file = tempDir.appendingPathComponent("antigravity-oauth-token")
+        try Data(#"{"token":{"access_token":"old-fixture","refresh_token":"refresh-fixture"}}"#.utf8).write(to: file)
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockOAuthURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let projectURL = try XCTUnwrap(URL(string: "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist"))
+        var requests: [URL] = []
+        MockOAuthURLProtocol.reset()
+        defer { MockOAuthURLProtocol.reset() }
+        MockOAuthURLProtocol.requestHandler = { request in
+            let url = try XCTUnwrap(request.url)
+            requests.append(url)
+            let status: Int
+            let body: String
+            switch url {
+            case AntigravityRateLimitsProvider.googleTokenURL:
+                status = 200
+                body = #"{"access_token":"new-fixture","expires_in":3600}"#
+            case AntigravityRateLimitsProvider.dailyURL:
+                let refreshed = request.value(forHTTPHeaderField: "Authorization") == "Bearer new-fixture"
+                status = refreshed ? 200 : 403
+                body = refreshed ? self.sampleJSON : "{}"
+            default:
+                status = 503
+                body = "{}"
+            }
+            let response = try XCTUnwrap(HTTPURLResponse(
+                url: url, statusCode: status, httpVersion: nil, headerFields: nil))
+            return (response, Data(body.utf8))
+        }
+
+        let cache = AntigravityTokenCache(tokenFileURLs: [file], urlSession: session)
+        let provider = AntigravityRateLimitsProvider(tokenCache: cache, urlSession: session)
+        let status = try await provider.fetch(allowKeychainPrompt: false)
+
+        XCTAssertEqual(status.maxPrimaryUsedPercent, 50.0)
+        XCTAssertEqual(requests, [
+            AntigravityRateLimitsProvider.dailyURL,
+            projectURL,
+            AntigravityRateLimitsProvider.primaryURL,
+            AntigravityRateLimitsProvider.googleTokenURL,
+            AntigravityRateLimitsProvider.dailyURL,
+        ])
+    }
 }
 
 private struct FakeAntigravityLimits: AntigravityLimitsProviding {

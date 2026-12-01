@@ -76,6 +76,7 @@ public struct AntigravityRateLimitsProvider: AntigravityLimitsProviding, Sendabl
         endpoints.append(Self.primaryURL)
 
         var lastError: Error?
+        var sawUnresolvedForbidden = false
         for endpoint in endpoints {
             do {
                 var (data, http) = try await postCloudCode(
@@ -89,6 +90,9 @@ public struct AntigravityRateLimitsProvider: AntigravityLimitsProviding, Sendabl
                 if http.statusCode == 200 {
                     return try JSONDecoder().decode(AntigravityRateLimitStatus.self, from: data)
                 }
+                if http.statusCode == 403 {
+                    sawUnresolvedForbidden = true
+                }
                 lastError = LimitsError.httpStatus(http.statusCode)
             } catch let error as LimitsError {
                 throw error
@@ -96,6 +100,10 @@ public struct AntigravityRateLimitsProvider: AntigravityLimitsProviding, Sendabl
                 try Task.checkCancellation()
                 lastError = error
             }
+        }
+        // A failed fallback must not hide the quota 403 from the token refresh path.
+        if sawUnresolvedForbidden {
+            throw LimitsError.httpStatus(403)
         }
         throw lastError ?? LimitsError.httpStatus(500)
     }
