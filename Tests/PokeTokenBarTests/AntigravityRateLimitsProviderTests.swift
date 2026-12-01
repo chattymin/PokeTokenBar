@@ -1,3 +1,4 @@
+import Security
 import XCTest
 @testable import PokeTokenBar
 
@@ -409,6 +410,9 @@ final class AntigravityRateLimitsProviderTests: XCTestCase {
                 let refreshed = request.value(forHTTPHeaderField: "Authorization") == "Bearer new-fixture"
                 status = refreshed ? 200 : 403
                 body = refreshed ? self.sampleJSON : "{}"
+            case projectURL:
+                status = 403
+                body = "{}"
             default:
                 status = 503
                 body = "{}"
@@ -430,6 +434,74 @@ final class AntigravityRateLimitsProviderTests: XCTestCase {
             AntigravityRateLimitsProvider.googleTokenURL,
             AntigravityRateLimitsProvider.dailyURL,
         ])
+    }
+
+    func testKeychainOnlyAutoPollRecoversAfterProjectLookupOutage() async throws {
+        AppEnv.allowLiveFetchForTesting = true
+        let savedGate = KeychainAccessGate.isDisabled
+        KeychainAccessGate.isDisabled = false
+        KeychainReader.copyMatchingForTesting = { _, result in
+            let json = #"{"token":{"access_token":"keychain-fixture","refresh_token":"refresh-fixture"}}"#
+            result = Data(json.utf8) as CFData
+            return errSecSuccess
+        }
+        MockOAuthURLProtocol.reset()
+        defer {
+            AppEnv.allowLiveFetchForTesting = false
+            KeychainAccessGate.isDisabled = savedGate
+            KeychainReader.copyMatchingForTesting = nil
+            KeychainReader.resetQueryCountForTesting()
+            MockOAuthURLProtocol.reset()
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockOAuthURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let cache = AntigravityTokenCache(tokenFileURLs: [], urlSession: session)
+        let provider = AntigravityRateLimitsProvider(tokenCache: cache, urlSession: session)
+
+        var projectAvailable = true
+        MockOAuthURLProtocol.requestHandler = { request in
+            let url = try XCTUnwrap(request.url)
+            let status: Int
+            let body: String
+            if url == AntigravityRateLimitsProvider.googleTokenURL {
+                status = 200
+                body = #"{"access_token":"valid-fixture","expires_in":3600}"#
+            } else if url == AntigravityRateLimitsProvider.primaryURL {
+                status = 503
+                body = "{}"
+            } else if url.path.hasSuffix(":loadCodeAssist") {
+                status = projectAvailable ? 200 : 503
+                body = projectAvailable ? #"{"cloudaicompanionProject":"fixture-project"}"# : "{}"
+            } else {
+                let requestData = try XCTUnwrap(MockOAuthURLProtocol.extractBodyData(from: request))
+                let payload = try JSONDecoder().decode([String: String].self, from: requestData)
+                let hasProject = payload["project"] == "fixture-project"
+                status = hasProject ? 200 : 403
+                body = hasProject ? self.sampleJSON : "{}"
+            }
+            let response = try XCTUnwrap(HTTPURLResponse(
+                url: url, statusCode: status, httpVersion: nil, headerFields: nil))
+            return (response, Data(body.utf8))
+        }
+
+        let manual = try await provider.fetch(allowKeychainPrompt: true)
+        XCTAssertEqual(manual.maxPrimaryUsedPercent, 50)
+        KeychainReader.resetQueryCountForTesting()
+
+        projectAvailable = false
+        do {
+            _ = try await provider.fetch(allowKeychainPrompt: false)
+            XCTFail("Expected quota lookup to fail during the outage")
+        } catch {
+            XCTAssertEqual(error as? LimitsError, .httpStatus(503))
+        }
+
+        projectAvailable = true
+        let recovered = try await provider.fetch(allowKeychainPrompt: false)
+        XCTAssertEqual(recovered.maxPrimaryUsedPercent, 50)
+        XCTAssertEqual(KeychainReader.queryCount, 0)
     }
 }
 

@@ -94,11 +94,14 @@ public struct AntigravityRateLimitsProvider: AntigravityLimitsProviding, Sendabl
                     sawUnresolvedForbidden = true
                 }
                 lastError = LimitsError.httpStatus(http.statusCode)
-            } catch let error as LimitsError {
-                throw error
             } catch {
                 try Task.checkCancellation()
-                lastError = error
+                switch error {
+                case LimitsError.httpStatus(401), LimitsError.rateLimited:
+                    throw error
+                default:
+                    lastError = error
+                }
             }
         }
         // A failed fallback must not hide the quota 403 from the token refresh path.
@@ -131,22 +134,19 @@ public struct AntigravityRateLimitsProvider: AntigravityLimitsProviding, Sendabl
 
     private func fetchProjectID(forQuotaURL quotaURL: URL, accessToken: String) async throws -> String? {
         let loadURL = quotaURL.deletingLastPathComponent().appendingPathComponent("v1internal:loadCodeAssist")
-        do {
-            let (data, http) = try await postCloudCode(
-                url: loadURL, accessToken: accessToken, body: Data("{}".utf8))
-            guard http.statusCode == 200,
-                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let project = json["cloudaicompanionProject"] as? String,
-                  !project.isEmpty else {
-                return nil
-            }
-            return project
-        } catch let error as LimitsError {
-            throw error
-        } catch {
-            try Task.checkCancellation()
+        let (data, http) = try await postCloudCode(
+            url: loadURL, accessToken: accessToken, body: Data("{}".utf8))
+        // A project lookup outage leaves the cached credential usable for the next poll.
+        if (500...599).contains(http.statusCode) {
+            throw LimitsError.httpStatus(http.statusCode)
+        }
+        guard http.statusCode == 200,
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let project = json["cloudaicompanionProject"] as? String,
+              !project.isEmpty else {
             return nil
         }
+        return project
     }
 }
 
