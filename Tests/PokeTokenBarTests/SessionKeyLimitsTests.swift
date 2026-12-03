@@ -122,8 +122,8 @@ final class SessionKeyLimitsTests: XCTestCase {
     }
 
     private func seed(_ key: String = "sk-ant-sid02-\(String(repeating: "a", count: 60))",
-                      org: String? = nil) throws {
-        try store.save(SessionKeyCredential(key: key, organizationID: org))
+                      org: String? = nil, orgName: String? = nil) throws {
+        try store.save(SessionKeyCredential(key: key, organizationID: org, organizationName: orgName))
     }
 
     // MARK: 저장소
@@ -191,6 +191,24 @@ final class SessionKeyLimitsTests: XCTestCase {
     }
 
     func testFetchReusesCachedOrgWithoutListingOrganizations() async throws {
+        try seed(org: "org-team", orgName: "Team Plan")
+        let http = StubSessionKeyHTTP([
+            orgsPath: ok(orgsJSON),
+            usagePath("org-team"): ok(activeUsageJSON),
+        ])
+        let provider = SessionKeyLimitsProvider(store: store, http: http)
+
+        let limits = try await provider.fetch(allowKeychainPrompt: false)
+
+        let paths = await http.paths()
+        XCTAssertEqual(paths, [usagePath("org-team")],
+                       "캐시된 조직이 있으면 목록 조회 없이 usage 만 쳐야 한다")
+        XCTAssertEqual(limits.accountOrganizationName, "Team Plan")
+    }
+
+    /// [Regression] A key saved before organization names were kept: the tab had no name (it showed
+    /// the folder). The organizations are listed once, without usage calls, and the name is kept.
+    func testCachedOrgWithoutANameListsOrganizationsOnceAndKeepsTheName() async throws {
         try seed(org: "org-team")
         let http = StubSessionKeyHTTP([
             orgsPath: ok(orgsJSON),
@@ -198,11 +216,52 @@ final class SessionKeyLimitsTests: XCTestCase {
         ])
         let provider = SessionKeyLimitsProvider(store: store, http: http)
 
-        _ = try await provider.fetch(allowKeychainPrompt: false)
+        let first = try await provider.fetch(allowKeychainPrompt: false)
+        XCTAssertEqual(first.accountOrganizationName, "Team Plan")
+        XCTAssertEqual(store.load()?.organizationName, "Team Plan")
+        XCTAssertEqual(store.load()?.organizationID, "org-team")
 
+        let second = try await provider.fetch(allowKeychainPrompt: false)
+        XCTAssertEqual(second.accountOrganizationName, "Team Plan")
         let paths = await http.paths()
-        XCTAssertEqual(paths, [usagePath("org-team")],
-                       "캐시된 조직이 있으면 목록 조회 없이 usage 만 쳐야 한다")
+        XCTAssertEqual(paths, [usagePath("org-team"), orgsPath, usagePath("org-team")])
+    }
+
+    /// The name lookup is best effort: a failed listing keeps the limits already read.
+    func testFailedNameLookupKeepsTheLimits() async throws {
+        try seed(org: "org-team")
+        let http = StubSessionKeyHTTP([
+            orgsPath: fail(500),
+            usagePath("org-team"): ok(activeUsageJSON),
+        ])
+        let provider = SessionKeyLimitsProvider(store: store, http: http)
+
+        let limits = try await provider.fetch(allowKeychainPrompt: false)
+        XCTAssertEqual(limits.fiveHour?.utilization, 7)
+        XCTAssertNil(limits.accountOrganizationName)
+        XCTAssertNil(store.load()?.organizationName)
+    }
+
+    func testDiscoveredOrgNamesTheLimitsAndIsKept() async throws {
+        try seed()
+        let http = StubSessionKeyHTTP([
+            orgsPath: ok(orgsJSON),
+            usagePath("org-personal"): ok(idleUsageJSON),
+            usagePath("org-team"): ok(activeUsageJSON),
+        ])
+        let provider = SessionKeyLimitsProvider(store: store, http: http)
+
+        let limits = try await provider.fetch(allowKeychainPrompt: false)
+        XCTAssertEqual(limits.accountOrganizationName, "Team Plan")
+        XCTAssertEqual(store.load()?.organizationName, "Team Plan")
+    }
+
+    /// Files written before `organizationName` existed still load.
+    func testCredentialWithoutAnOrganizationNameStillDecodes() throws {
+        let legacy = #"{"key":"sk-ant-sid02-\#(String(repeating: "a", count: 60))","organizationID":"org-team"}"#
+        try Data(legacy.utf8).write(to: store.fileURL)
+        XCTAssertEqual(store.load()?.organizationID, "org-team")
+        XCTAssertNil(store.load()?.organizationName)
     }
 
     /// 조직에서 빠졌거나 권한이 사라진 경우(403) — 목록을 다시 훑어 살아있는 조직으로 옮겨간다.

@@ -625,6 +625,10 @@ struct SettingsView: View {
             }
             Spacer()
         }
+        // Tabs only exist next to other accounts, so the default account's name matters only then.
+        if !store.additionalClaudeConfigRoots.isEmpty {
+            accountAliasRow(store, accountID: ClaudeAccountLimits.defaultID)
+        }
         // 조직이 여럿일 때만 노출 — 자동 선택이 개인/회사 계정을 잘못 고를 수 있다.
         if store.sessionKeyOrganizations.count > 1 {
             groupRow {
@@ -723,11 +727,28 @@ struct SettingsView: View {
             }
             Spacer()
         }
+        accountAliasRow(store, accountID: ClaudeAccountRoots.pathKey(for: URL(fileURLWithPath: rootPath)))
         if let error = store.accountSessionKeyError(for: rootPath) {
             Text(error)
                 .font(.caption2).foregroundStyle(.orange)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 12).padding(.bottom, 6)
+        }
+    }
+
+    /// The account's tab name. Empty uses the automatic one, shown as the placeholder.
+    @ViewBuilder
+    private func accountAliasRow(_ store: UsageStore, accountID: String) -> some View {
+        groupRow {
+            Text(l.claudeAccountAliasLabel)
+                .help(l.claudeAccountAliasHint)
+            TextField(store.automaticClaudeAccountTitle(for: accountID) ?? "",
+                      text: Binding(get: { store.claudeAccountAliases[accountID] ?? "" },
+                                    set: { store.setClaudeAccountAlias($0, for: accountID) }))
+                .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: 160)
+                .help(l.claudeAccountAliasHint)
+            Spacer()
         }
     }
 

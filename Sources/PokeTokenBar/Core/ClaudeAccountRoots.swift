@@ -241,10 +241,12 @@ enum ClaudeTrackedAccountMode: Equatable, Sendable, Hashable {
 
 extension LimitStatus {
     /// Names the account from its saved login when the profile endpoint gave nothing.
+    /// An organization already known is kept: a session key reads the organization picked for it,
+    /// which can differ from the one Claude Code logged in to with the same email.
     mutating func fillIdentity(from saved: AccountIdentity?) {
-        guard accountEmail == nil, let saved else { return }
+        guard accountEmail?.isEmpty ?? true, let saved else { return }
         accountEmail = saved.email
-        accountOrganizationName = saved.organizationName
+        if accountOrganizationName?.isEmpty ?? true { accountOrganizationName = saved.organizationName }
     }
 
     /// Every official window this status carries: legacy fields, then the scoped entries.
@@ -319,11 +321,49 @@ struct ClaudeAccountLimits: Sendable, Identifiable {
         return now.timeIntervalSince(updatedAt) > 15 * 60
     }
 
-    /// Short tab title: the organization for a team plan, the email for a personal plan
-    /// (its generated organization name repeats the email), the folder when both are unknown.
-    var title: String {
+    /// Set by `titled(_:aliases:personalLabel:)`: the user's name for the tab, or the personal plan
+    /// label when another tab shows the same email.
+    var customTitle: String? = nil
+
+    /// Short tab title: `customTitle` when set, else `automaticTitle`.
+    var title: String { customTitle ?? automaticTitle }
+
+    /// The organization for a team plan, the email for a personal plan (its generated organization
+    /// name repeats the email), the folder when both are unknown.
+    var automaticTitle: String {
         guard let email = status.accountEmail, !email.isEmpty else { return fallbackTitle }
         if let org = status.accountOrganizationName, !org.isEmpty, !org.contains(email) { return org }
         return email
+    }
+
+    /// The login's personal organization (Claude names it after the email), or no organization known.
+    var isPersonalPlan: Bool {
+        guard let email = status.accountEmail, !email.isEmpty else { return false }
+        guard let org = status.accountOrganizationName, !org.isEmpty else { return true }
+        return org.contains(email)
+    }
+
+    static let aliasesDefaultsKey = "claudeAccountAliases"
+
+    /// Final tab titles. An alias the user typed wins. Otherwise, when one email has a team tab and
+    /// a personal tab, the personal one is named by its plan ("Personal · Max") instead of the email
+    /// both share, so the two tabs can be told apart.
+    static func titled(_ accounts: [ClaudeAccountLimits], aliases: [String: String],
+                       personalLabel: String) -> [ClaudeAccountLimits] {
+        var emailCounts: [String: Int] = [:]
+        for account in accounts {
+            guard let email = account.status.accountEmail?.lowercased(), !email.isEmpty else { continue }
+            emailCounts[email, default: 0] += 1
+        }
+        return accounts.map { account in
+            var account = account
+            if let alias = aliases[account.id]?.trimmingCharacters(in: .whitespacesAndNewlines), !alias.isEmpty {
+                account.customTitle = alias
+            } else if account.isPersonalPlan,
+                      let email = account.status.accountEmail?.lowercased(), (emailCounts[email] ?? 0) > 1 {
+                account.customTitle = account.status.planDisplay.map { "\(personalLabel) · \($0)" } ?? personalLabel
+            }
+            return account
+        }
     }
 }

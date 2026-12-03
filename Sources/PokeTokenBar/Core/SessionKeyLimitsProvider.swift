@@ -61,6 +61,9 @@ struct SessionKeyCredential: Codable, Sendable, Equatable {
     var key: String
     /// 마지막으로 고른 조직. 있으면 목록 조회를 건너뛴다.
     var organizationID: String?
+    /// Name of `organizationID`, kept so the account tab can be named without listing the
+    /// organizations at each poll. Older files have none; the next fetch fills it once.
+    var organizationName: String? = nil
 }
 
 /// 세션 키 영속 — Application Support 평문 JSON(0600).
@@ -171,7 +174,9 @@ struct SessionKeyLimitsProvider: ClaudeLimitsProviding, SessionKeyManaging {
 
         if let orgID = credential.organizationID {
             do {
-                return try await usage(organizationID: orgID, sessionKey: credential.key)
+                var status = try await usage(organizationID: orgID, sessionKey: credential.key)
+                status.accountOrganizationName = await cachedOrganizationName(credential, id: orgID)
+                return status
             } catch LimitsError.httpStatus(403) {
                 // 403 은 "이 조직에 권한 없음"(탈퇴·권한 회수). 키 자체는 살아있을 수 있으니 다시 고른다.
                 // 401(키 무효)은 여기서 잡지 않는다 — 재탐색해도 같은 401 이라 낭비다.
@@ -199,11 +204,34 @@ struct SessionKeyLimitsProvider: ClaudeLimitsProviding, SessionKeyManaging {
         guard let picked = candidates.first(where: \.hasUsageData) ?? candidates.first else {
             throw LimitsError.sessionKeyNoOrganization
         }
-        if picked.id != credential.organizationID {
-            try? store.save(SessionKeyCredential(key: credential.key, organizationID: picked.id))
+        if picked.id != credential.organizationID || picked.name != credential.organizationName {
+            try? store.save(SessionKeyCredential(key: credential.key, organizationID: picked.id,
+                                                 organizationName: picked.name))
             AppLog.write("session key: selected org \(picked.id) (hasUsage=\(picked.hasUsageData))")
         }
-        return picked.limits
+        var status = picked.limits
+        status.accountOrganizationName = picked.name
+        return status
+    }
+
+    /// The stored name of the selected organization. A credential saved before names were kept
+    /// lists the organizations once (no usage calls) and keeps the name. A failed listing only
+    /// leaves the tab unnamed until the next poll: the limits already loaded are kept.
+    private func cachedOrganizationName(_ credential: SessionKeyCredential, id: String) async -> String? {
+        if let name = credential.organizationName, !name.isEmpty { return name }
+        let response: SessionKeyHTTPResponse
+        do {
+            response = try await http.get(Self.base.appendingPathComponent("organizations"),
+                                          sessionKey: credential.key)
+            try Self.mapFailure(response)
+        } catch {
+            return nil
+        }
+        guard let row = (try? Self.decodeRows(response.data))?.first(where: { $0.uuid == id }),
+              let name = row.name, !name.isEmpty
+        else { return nil }
+        try? store.save(SessionKeyCredential(key: credential.key, organizationID: id, organizationName: name))
+        return name
     }
 
     func credential() -> SessionKeyCredential? { store.load() }

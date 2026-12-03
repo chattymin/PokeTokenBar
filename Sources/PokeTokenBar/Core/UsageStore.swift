@@ -976,6 +976,7 @@ final class UsageStore {
         disableKeychainAccess = d.object(forKey: "disableKeychainAccess") as? Bool ?? false
         additionalClaudeConfigDirs = d.string(forKey: ClaudeAccountRoots.defaultsKey) ?? ""
         claudeTrackedAccountMode = ClaudeTrackedAccountMode(storedValue: d.string(forKey: ClaudeTrackedAccountMode.defaultsKey))
+        claudeAccountAliases = (d.dictionary(forKey: ClaudeAccountLimits.aliasesDefaultsKey) as? [String: String]) ?? [:]
         armedCandyWindows = Set(d.stringArray(forKey: Self.armedCandyWindowsKey) ?? [])
         dailyLedger = UsageLedger.load(from: d)
 
@@ -1355,8 +1356,15 @@ final class UsageStore {
     /// Tabs, threshold alerts and candy iterate this list. Single-account surfaces (menu bar line,
     /// warning state, highest utilization, 5h forecast) follow `trackedClaudeAccount`.
     var claudeAccounts: [ClaudeAccountLimits] {
+        ClaudeAccountLimits.titled(untitledClaudeAccounts, aliases: claudeAccountAliases,
+                                   personalLabel: L(localizationLanguage).claudePersonalAccountLabel)
+    }
+
+    private var untitledClaudeAccounts: [ClaudeAccountLimits] {
         let additional = additionalLimits.map(ClaudeAccountLimits.additional)
-        if let limits {
+        if var limits {
+            // A session key reads limits without the login's email: the saved login names the tab.
+            limits.fillIdentity(from: defaultSavedIdentity)
             return [.defaultAccount(limits, isExpired: limitsAuthExpired, updatedAt: limitsUpdatedAt)] + additional
         }
         // Next to other accounts, the default login keeps its tab while its limits are not loaded,
@@ -1367,6 +1375,25 @@ final class UsageStore {
         placeholder.accountEmail = identity.email
         placeholder.accountOrganizationName = identity.organizationName
         return [.defaultAccount(placeholder, isExpired: limitsAuthExpired)] + additional
+    }
+
+    /// Settings: the user's tab name per account id (`ClaudeAccountLimits.id`). Empty means automatic.
+    var claudeAccountAliases: [String: String] = [:] {
+        didSet { defaults.set(claudeAccountAliases, forKey: ClaudeAccountLimits.aliasesDefaultsKey) }
+    }
+
+    /// Sets or clears (empty text) the tab name of one account.
+    func setClaudeAccountAlias(_ alias: String, for accountID: String) {
+        // Kept as typed (a trailing space while typing is not lost); titles trim it.
+        let blank = alias.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        claudeAccountAliases[accountID] = blank ? nil : alias
+    }
+
+    /// The tab title the account gets without an alias, shown as the alias field's placeholder.
+    func automaticClaudeAccountTitle(for accountID: String) -> String? {
+        ClaudeAccountLimits.titled(untitledClaudeAccounts, aliases: [:],
+                                   personalLabel: L(localizationLanguage).claudePersonalAccountLabel)
+            .first { $0.id == accountID }?.title
     }
 
     /// Login saved for the default folder, read at each refresh (see `claudeAccounts`).

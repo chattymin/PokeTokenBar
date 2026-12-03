@@ -113,6 +113,67 @@ final class ClaudeAccountTitleTests: XCTestCase {
                        "~/.claude")
     }
 
+    private func titled(_ accounts: [ClaudeAccountLimits], aliases: [String: String] = [:]) -> [String] {
+        ClaudeAccountLimits.titled(accounts, aliases: aliases, personalLabel: "Personal").map(\.title)
+    }
+
+    /// One login (one email) with a team organization on the default folder and its personal
+    /// organization on another: both tabs used to read the email, or the folder.
+    func testSameEmailTeamAndPersonalTabsAreToldApart() {
+        let team = ClaudeAccountLimits.defaultAccount(
+            fullStatus(fiveHour: 1, sevenDay: 1, email: "me@corp.example", org: "Corp"))
+        var personalStatus = fullStatus(fiveHour: 1, sevenDay: 1, email: "me@corp.example",
+                                        org: "me@corp.example's Organization")
+        personalStatus.planDisplayName = "Max"
+        let personal = ClaudeAccountLimits.additional(AdditionalClaudeLimits(
+            rootPath: "/Users/example/.claude-work", status: personalStatus))
+        XCTAssertEqual(titled([team, personal]), ["Corp", "Personal · Max"])
+
+        // Plan unknown (a session key gives none): the label alone.
+        personalStatus.planDisplayName = nil
+        let unknownPlan = ClaudeAccountLimits.additional(AdditionalClaudeLimits(
+            rootPath: "/Users/example/.claude-work", status: personalStatus))
+        XCTAssertEqual(titled([team, unknownPlan]), ["Corp", "Personal"])
+    }
+
+    /// Emails are compared without case: the profile and the saved login may differ in case.
+    func testSameEmailMatchIgnoresCase() {
+        let team = ClaudeAccountLimits.defaultAccount(
+            fullStatus(fiveHour: 1, sevenDay: 1, email: "Me@Corp.example", org: "Corp"))
+        XCTAssertEqual(titled([team, account(email: "me@corp.example", org: nil)]), ["Corp", "Personal"])
+    }
+
+    /// A personal plan whose email no other tab shows keeps the email: it is the clearer name.
+    func testPersonalPlanWithItsOwnEmailKeepsTheEmail() {
+        let team = ClaudeAccountLimits.defaultAccount(
+            fullStatus(fiveHour: 1, sevenDay: 1, email: "work@corp.example", org: "Corp"))
+        XCTAssertEqual(titled([team, account(email: "me@example.com", org: nil)]), ["Corp", "me@example.com"])
+    }
+
+    func testAliasReplacesTheAutomaticTitle() {
+        let team = ClaudeAccountLimits.defaultAccount(
+            fullStatus(fiveHour: 1, sevenDay: 1, email: "me@corp.example", org: "Corp"))
+        let other = account(email: "me@corp.example", org: nil)
+        XCTAssertEqual(titled([team, other], aliases: [ClaudeAccountLimits.defaultID: "  Work  ", other.id: "Home"]),
+                       ["Work", "Home"])
+        // A blank alias means automatic.
+        XCTAssertEqual(titled([team, other], aliases: [ClaudeAccountLimits.defaultID: "   "]), ["Corp", "Personal"])
+        XCTAssertEqual(titled([team, other], aliases: [other.id: "Home"]).first, "Corp")
+    }
+
+    /// A session key reads the organization it picked; the saved login only adds the email.
+    func testFillIdentityKeepsTheSessionKeyOrganization() {
+        var status = fullStatus(fiveHour: 1, sevenDay: 1, email: nil, org: "Corp")
+        status.fillIdentity(from: AccountIdentity(email: "me@corp.example",
+                                                  organizationName: "me@corp.example's Organization"))
+        XCTAssertEqual(status.accountEmail, "me@corp.example")
+        XCTAssertEqual(status.accountOrganizationName, "Corp")
+
+        var unnamed = fullStatus(fiveHour: 1, sevenDay: 1, email: nil, org: nil)
+        unnamed.fillIdentity(from: AccountIdentity(email: "me@corp.example", organizationName: "Saved Org"))
+        XCTAssertEqual(unnamed.accountOrganizationName, "Saved Org")
+    }
+
     func testFolderKeyIsThePathHash() {
         let limits = AdditionalClaudeLimits(rootPath: "/Users/example/.claude-work",
                                             status: fullStatus(fiveHour: 1, sevenDay: 1, email: nil))
@@ -510,6 +571,47 @@ final class AdditionalClaudeAccountsStoreTests: XCTestCase {
             sessionKeys: SessionKeys(nil),
             autoRefresh: false,
             defaults: testDefaults)
+    }
+
+    /// [Regression] The default account read through a session key got limits without an email,
+    /// so its tab fell back to the folder ("~/.claude"). The saved login now adds the email and
+    /// the organization the key reads names the tab.
+    func testDefaultAccountReadByASessionKeyIsNamedByItsOrganization() async {
+        var keyed = limitStatus(fiveHour: 10, email: nil)
+        keyed.accountOrganizationName = "Corp"
+        var personal = limitStatus(fiveHour: 20, email: "me@corp.example")
+        personal.accountOrganizationName = "me@corp.example's Organization"
+        personal.planDisplayName = "Max"
+        let store = makeStore(
+            primary: ScriptedLimits([.success(keyed)]),
+            folders: [work: ScriptedLimits([.success(personal)])],
+            defaultIdentity: AccountIdentity(email: "me@corp.example",
+                                             organizationName: "me@corp.example's Organization"))
+        await store.refresh(scheduleEmptyRetry: false)
+
+        XCTAssertEqual(store.claudeAccounts.map(\.title), ["Corp", "Personal · Max"])
+    }
+
+    func testAccountAliasIsSavedAndNamesTheTab() async {
+        let store = makeStore(
+            primary: ScriptedLimits([.success(limitStatus(fiveHour: 10, email: "main@example.com"))]),
+            folders: [work: ScriptedLimits([.success(limitStatus(fiveHour: 20, email: "work@example.com"))])])
+        await store.refresh(scheduleEmptyRetry: false)
+        let workID = ClaudeAccountRoots.pathKey(for: URL(fileURLWithPath: work))
+
+        store.setClaudeAccountAlias("Side project", for: workID)
+        XCTAssertEqual(store.claudeAccounts.map(\.title), ["main@example.com", "Side project"])
+        XCTAssertEqual(store.automaticClaudeAccountTitle(for: workID), "work@example.com")
+        XCTAssertEqual(testDefaults.dictionary(forKey: ClaudeAccountLimits.aliasesDefaultsKey) as? [String: String],
+                       [workID: "Side project"])
+
+        // A fresh store reads it back; clearing it returns to the automatic name.
+        let reopened = makeStore(
+            primary: ScriptedLimits([.success(limitStatus(fiveHour: 10, email: "main@example.com"))]),
+            folders: [work: ScriptedLimits([.success(limitStatus(fiveHour: 20, email: "work@example.com"))])])
+        XCTAssertEqual(reopened.claudeAccountAliases, [workID: "Side project"])
+        reopened.setClaudeAccountAlias("  ", for: workID)
+        XCTAssertTrue(reopened.claudeAccountAliases.isEmpty)
     }
 
     func testAdditionalAccountsFollowTheSettingsOrder() async {

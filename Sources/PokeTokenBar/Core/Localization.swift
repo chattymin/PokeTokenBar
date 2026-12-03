@@ -571,6 +571,23 @@ struct L {
           "Der Schlüssel liegt im App-Ordner dieses Macs in einer Datei, die nur du lesen kannst (unverschlüsselt). Meldest du dich im Browser ab, wird er sofort ungültig.",
           "Ключ хранится в папке приложения на этом Mac в файле, доступном только владельцу (без шифрования). Выход из аккаунта в браузере сразу делает его недействительным.")
     }
+    /// Tab title of a personal plan sharing its email with a team tab ("Personal · Max").
+    var claudePersonalAccountLabel: String {
+        t("개인", "Personal", "個人", "Personal", "Personnel", "Pessoal", "Privat", "Личный")
+    }
+    var claudeAccountAliasLabel: String {
+        t("탭 이름", "Tab name", "タブ名", "Nombre de pestaña", "Nom de l'onglet", "Nome da aba", "Tab-Name", "Название вкладки")
+    }
+    var claudeAccountAliasHint: String {
+        t("팝오버 상단 계정 탭에 표시할 이름입니다. 비워 두면 자동으로 정합니다.",
+          "Name shown on this account's tab in the popover. Leave empty for the automatic name.",
+          "ポップオーバー上部のアカウントタブに表示する名前です。空欄なら自動で決まります。",
+          "Nombre que se muestra en la pestaña de esta cuenta en el popover. Déjalo vacío para usar el nombre automático.",
+          "Nom affiché sur l'onglet de ce compte dans le popover. Laisse vide pour le nom automatique.",
+          "Nome mostrado na aba desta conta no popover. Deixe vazio para usar o nome automático.",
+          "Name auf dem Tab dieses Kontos im Popover. Leer lassen für den automatischen Namen.",
+          "Имя на вкладке этого аккаунта в поповере. Оставьте пустым для автоматического имени.")
+    }
     var sessionKeySaved: String { t("설정됨", "Saved", "設定済み", "Guardada", "Enregistrée", "Salva", "Gespeichert", "Сохранено") }
     var save: String { t("저장", "Save", "保存", "Guardar", "Enregistrer", "Salvar", "Speichern", "Сохранить") }
     var delete: String { t("삭제", "Delete", "削除", "Eliminar", "Supprimer", "Excluir", "Löschen", "Удалить") }
