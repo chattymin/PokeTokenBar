@@ -33,6 +33,24 @@ echo "   archs: $(lipo -archs "$APP/Contents/MacOS/$APP_NAME")"
 strip -rSTx "$APP/Contents/MacOS/$APP_NAME" 2>/dev/null || strip -rSx "$APP/Contents/MacOS/$APP_NAME"
 cp assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
+# SwiftPM resource bundles — sindresorhus/KeyboardShortcuts keeps the recorder's placeholder copy
+# in one, and its `Bundle.module` lookup ends in fatalError (SIGTRAP) when the bundle is missing.
+# Without this copy the Settings screen killed the app the moment the pet-shortcut row appeared.
+BIN_DIR=$(dirname "${SLICES[0]}")
+for bundle in "$BIN_DIR"/*.bundle; do
+    [[ -e "$bundle" ]] || continue
+    case "$(basename "$bundle")" in
+        *Tests.bundle) continue ;;   # test fixtures, never runtime resources
+    esac
+    cp -R "$bundle" "$APP/Contents/Resources/"
+done
+# Missing resources are invisible at this point but fatally visible at runtime (`Bundle.module`
+# calls fatalError), so fail the build instead of shipping an app that traps in Settings.
+[[ -d "$APP/Contents/Resources/KeyboardShortcuts_KeyboardShortcuts.bundle" ]] || {
+    echo "   ✗ KeyboardShortcuts 리소스 번들이 앱에 복사되지 않았습니다 (설정 화면 크래시 원인)." >&2
+    exit 1
+}
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

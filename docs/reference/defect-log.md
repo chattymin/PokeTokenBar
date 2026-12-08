@@ -701,6 +701,17 @@ read_when:
   확인하는 단계가 없었다. `swift build --arch arm64 --arch x86_64` 는 xcbuild(Xcode)가 필요해 CLT 환경에서
   실패하므로, 아키텍처별 빌드 + `lipo -create` 로 합친다. 회귀 가드: `build-app.sh` 의 `lipo -verify_arch`
   와 release.sh 4/8 의 `lipo -verify_arch arm64 x86_64` 하드 게이트(릴리스는 `PTB_NATIVE_ARCH_ONLY` 금지).
+- **SPM 의존성의 리소스 번들은 `.app` 조립 단계에서 직접 복사해야 한다.** 손으로 만든 번들에는
+  SPM 이 실행 파일 옆에 두는 `<Package>_<Target>.bundle` 이 빠지고, 그 안의 문자열을 읽는 코드
+  (`Bundle.module`)가 `fatalError` — SIGTRAP 으로 앱이 죽는다. 2026-12-08 `KeyboardShortcuts`
+  의존성(플로팅 펫 전역 단축키)을 추가하자 **설정 화면 진입 즉시 앱 종료**: 크래시 스택은
+  `PlatformViewRepresentableAdaptor.makeViewProvider`(= `RecorderCocoa.init`) → `_assertionFailure`,
+  원인은 `"record_shortcut".localized` 의 `Bundle.module` 조회였다.
+  **왜 못 걸렀나:** `swift build`·`swift test`·`swift run` 은 모두 `.build` 안에서 돌아 번들이 항상
+  실행 파일 옆에 있었고, 조립된 `.app` 을 실제로 띄우는 검사는 GUI 세션 수동 `e2e.sh` 뿐이었다 —
+  단위 테스트로는 재현할 수 없는 경로다. → `build-app.sh` 가 빌드 산출 디렉터리의 `*.bundle`
+  (테스트 픽스처 제외)을 `Contents/Resources/` 로 복사하고, `KeyboardShortcuts_KeyboardShortcuts.bundle`
+  이 없으면 조립을 실패시킨다(설치 전에 막는다). 새 SPM 의존성이 리소스를 갖는지도 같은 게이트가 본다.
 
 ## 자격증명·Keychain
 
