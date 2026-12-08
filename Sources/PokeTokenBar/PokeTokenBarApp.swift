@@ -1,4 +1,5 @@
 import AppKit
+import KeyboardShortcuts
 import QuartzCore
 import SwiftUI
 
@@ -114,6 +115,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             onOpenPopover: { [weak self] in self?.openPopover() },
             onHide: { [weak self] in self?.store.floatingPetEnabled = false }
         )   // 데스크톱 플로팅 펫(옵트인)
+        // Same action as the footer eye / status menu entry. Registered whether or not the pet is on,
+        // so one key both hides and restores it; inert until the user records a shortcut in Settings.
+        // The Carbon handler fires on the main thread, so `assumeIsolated` is the truthful bridge.
+        KeyboardShortcuts.onKeyUp(for: .toggleFloatingPet) { [weak self] in
+            MainActor.assumeIsolated { self?.store.floatingPetEnabled.toggle() }
+        }
         Task { await updater.check() }                    // 기동 시 1회 업데이트 확인
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)

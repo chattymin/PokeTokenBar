@@ -1,3 +1,4 @@
+import KeyboardShortcuts
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -358,6 +359,16 @@ struct SettingsView: View {
                 Spacer()
                 Toggle(l.floatingPetEnableLabel, isOn: $store.floatingPetEnabled)
                     .labelsHidden().toggleStyle(.switch).controlSize(.small)
+            }
+            Divider()
+            // Global hotkey — works while the pet is off, so one key both hides and restores it.
+            groupRow {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(l.floatingPetShortcutLabel)
+                    Text(l.floatingPetShortcutHint).font(.caption2).foregroundStyle(.tertiary)
+                }
+                Spacer()
+                KeyboardShortcuts.Recorder(for: .toggleFloatingPet)
             }
             Divider()
             groupRow {

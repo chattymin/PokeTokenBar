@@ -448,6 +448,21 @@ struct L {
         t("플로팅 펫 숨기기", "Hide floating pet", "フローティングペットを隠す", "Ocultar mascota flotante",
           "Masquer le compagnon flottant", "Ocultar mascote flutuante", "Schwebendes Pokémon ausblenden", "Скрыть питомца")
     }
+    /// 전역 단축키의 설정 행 라벨 — 대상은 플로팅 펫 on/off 다.
+    var floatingPetShortcutLabel: String {
+        t("숨기기 단축키", "Hide shortcut", "非表示ショートカット", "Atajo para ocultar",
+          "Raccourci pour masquer", "Atalho para ocultar", "Ausblenden-Tastenkürzel", "Сочетание для скрытия")
+    }
+    var floatingPetShortcutHint: String {
+        t("어디서든 켜고 꺼요 · 기본값 없음",
+          "Works in any app · unset by default",
+          "どのアプリでも切替 · 初期値なし",
+          "Funciona en cualquier app · sin asignar",
+          "Partout · non défini",
+          "Em qualquer app · sem padrão",
+          "Überall · nicht belegt",
+          "В любом приложении · не задано")
+    }
     /// 지금은 한도 알림만 말풍선으로 뜨지만, 알림 종류가 늘어도 이 라벨은 그대로 쓴다.
     var floatingPetBubbleAlertsLabel: String {
         t("말풍선으로 알림 받기", "Show notifications as bubbles", "通知を吹き出しで表示", "Mostrar notificaciones como globos", "Afficher les notifications en bulles", "Mostrar notificações em balões", "Benachrichtigungen als Sprechblasen anzeigen", "Показывать уведомления в облачке")
