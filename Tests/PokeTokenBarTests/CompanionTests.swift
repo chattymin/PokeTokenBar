@@ -1449,6 +1449,48 @@ final class CompanionStoreTests: XCTestCase {
         s.setLanguage(.ja); XCTAssertEqual(s.displayName, "ポ1")
     }
 
+    /// Pokémon names can follow a language other than the UI; everything else stays on the UI language.
+    func testPokemonNameLanguageOverride() async throws {
+        let suite = "ptb-name-lang-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("poke-\(UUID().uuidString).json")
+        func make() -> CompanionStore {
+            CompanionStore(provider: StubProvider(value: linear3), clock: { fixedNow }, fileURL: url,
+                           rng: SeededRNG(seed: 7), defaults: defaults)
+        }
+        let s = make()
+        s.setLanguage(.ko)
+        await s.hatch(baseID: 1)
+        while s.state.active != nil {   // graduate so the dex holds a named entry
+            let a = s.state.active!
+            s.applyUsage(PokemonBalance.phaseThreshold(rarity: .common, totalForms: a.totalForms, stageIndex: a.stageIndex))
+        }
+        await s.hatch(baseID: 1)
+        let entry = try XCTUnwrap(s.dexEntries.first)
+
+        // Default: names follow the UI language.
+        XCTAssertNil(s.pokemonNameLanguageOverride)
+        XCTAssertEqual(s.displayName, "포1")
+        XCTAssertEqual(s.dexEntryName(entry), "포3")
+
+        s.setPokemonNameLanguage(.ja)
+        XCTAssertEqual(s.displayName, "ポ1")
+        XCTAssertEqual(s.dexEntryName(entry), "ポ3")
+        XCTAssertEqual(s.dexSpecies.first { $0.id == 3 }?.name, "ポ3")
+        XCTAssertEqual(s.dexStoredChainNames(entry)?[1], "ポ1")
+        XCTAssertEqual(s.language, .ko)
+        XCTAssertEqual(s.l.language, "언어", "UI strings stay on the app language")
+
+        // Persists across launches with the same defaults; nil clears it.
+        let reopened = make()
+        XCTAssertEqual(reopened.pokemonNameLanguageOverride, .ja)
+        XCTAssertEqual(reopened.dexEntryName(entry), "ポ3")
+        reopened.setPokemonNameLanguage(nil)
+        XCTAssertEqual(reopened.dexEntryName(entry), "포3")
+        XCTAssertNil(make().pokemonNameLanguageOverride)
+    }
+
     /// [문서화] 비대칭 깊이 분기에서도 부화 시 선택한 경로 길이를 totalForms 로 고정한다.
     /// 크래시·무한루프 없이 최종체에서 졸업하고 실제 경로가 보존됨을 잠근다.
     func testAsymmetricBranchGraduatesSafely() async {

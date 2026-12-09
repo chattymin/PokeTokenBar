@@ -197,6 +197,18 @@ struct SettingsView: View {
             }
             Divider()
             groupRow {
+                Text(l.pokemonNameLanguage)
+                Spacer()
+                Picker(l.pokemonNameLanguage, selection: Binding(
+                    get: { companion.pokemonNameLanguageOverride },
+                    set: { companion.setPokemonNameLanguage($0) })) {
+                    Text(l.sameAsAppLanguage).tag(AppLanguage?.none)
+                    ForEach(AppLanguage.allCases, id: \.self) { Text($0.label).tag(Optional($0)) }
+                }
+                .labelsHidden().pickerStyle(.menu).fixedSize()
+            }
+            Divider()
+            groupRow {
                 Text(l.representativePokemonLabel)
                     .lineLimit(1).minimumScaleFactor(0.75)
                     .frame(maxWidth: .infinity, alignment: .leading)
