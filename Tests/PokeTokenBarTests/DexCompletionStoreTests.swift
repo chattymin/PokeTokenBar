@@ -71,8 +71,10 @@ final class DexCompletionStoreTests: XCTestCase {
     }
 
     func testNationalProgressCountsAcrossAllRegions() throws {
-        let s = try store(withOwnedRange: PokedexRegion.nationalRange)
-        XCTAssertEqual(s.nationalDexProgress.owned, PokedexRegion.nationalTotal)
+        // Owning later-generation species extends the national dex to them even when they are not selected.
+        let s = try store(withOwnedRange: PokemonAssets.supportedSpeciesIDs)
+        XCTAssertEqual(s.nationalDexProgress.owned, 1025)
+        XCTAssertEqual(s.nationalDexProgress.total, 1025)
         XCTAssertTrue(s.earnedDexBadges.contains(.national))
         XCTAssertTrue(PokedexRegion.allCases.allSatisfy { s.earnedDexBadges.contains(.region($0)) })
     }

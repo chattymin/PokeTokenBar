@@ -73,6 +73,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         generalGroup(store)
                         difficultyGroup
+                        hatchRegionsGroup
                         menuBarGroup(store)
                         trackedProvidersGroup(store)
                         floatingPetGroup(store)
@@ -295,6 +296,28 @@ struct SettingsView: View {
 
     private var difficultyGroup: some View {
         DifficultySettingsSection(companion: companion)
+    }
+
+    /// 부화 세대 — 3열 체크박스. 마지막 남은 세대는 끌 수 없게 비활성화한다.
+    private var hatchRegionsGroup: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            settingsSection(l.hatchRegionsSectionTitle) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: 3),
+                          alignment: .leading, spacing: 6) {
+                    ForEach(Array(PokedexRegion.allCases.enumerated()), id: \.element) { index, region in
+                        let isOn = companion.hatchRegions.contains(region)
+                        Toggle("\(index + 1) · \(l.regionName(region))", isOn: Binding(
+                            get: { isOn },
+                            set: { companion.setHatchRegion(region, enabled: $0) }))
+                            .toggleStyle(.checkbox)
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                            .disabled(isOn && companion.hatchRegions.count == 1)
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 10)
+            }
+            Text(l.hatchRegionsHint).font(.caption2).foregroundStyle(.tertiary).padding(.leading, 4)
+        }
     }
 
     @ViewBuilder

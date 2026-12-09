@@ -72,6 +72,11 @@ final class CompanionStore {
     /// 상점 배율 — 아이템·알 가격에 곱한다. 낮을수록 싸다.
     private(set) var shopDifficulty: Double
 
+    /// 부화 후보 세대(지방). 난이도와 같은 이유로 UserDefaults 에 둔다. 기본은 1~5세대 —
+    /// 6세대 이후는 사용자가 켜야 부화·진화·도감에 들어온다(기존 사용자 동작 불변).
+    private(set) var hatchRegions: Set<PokedexRegion>
+    static let hatchRegionsKey = "hatchRegions"
+
     init(provider: any PokeProviding = PokeAPIClient.shared,
          detailProvider: (any PokemonDetailProviding)? = nil,
          clock: @escaping () -> Date = Date.init,
@@ -93,6 +98,9 @@ final class CompanionStore {
         growthDifficulty = PokemonBalance.clampDifficulty(storedGrowth)
         shopDifficulty = PokemonBalance.clampDifficulty(
             defaults.object(forKey: "shopDifficulty") as? Double ?? PokemonBalance.defaultDifficulty)
+        let storedRegions = Set((defaults.stringArray(forKey: Self.hatchRegionsKey) ?? [])
+            .compactMap(PokedexRegion.init(rawValue:)))
+        hatchRegions = storedRegions.isEmpty ? PokedexRegion.defaultHatchRegions : storedRegions
         load()
         if previousGrowth != growthDifficulty {
             rescaleBankedGrowth(from: previousGrowth, to: growthDifficulty)
@@ -157,6 +165,32 @@ final class CompanionStore {
         guard clamped != shopDifficulty else { return }
         shopDifficulty = clamped
         defaults.set(clamped, forKey: "shopDifficulty")
+    }
+
+    /// 마지막 남은 세대는 끌 수 없다. 이미 pre-roll 된 알이 새 선택 밖이면 버리고 다시 뽑아 바로 반영한다.
+    func setHatchRegion(_ region: PokedexRegion, enabled: Bool) {
+        var next = hatchRegions
+        if enabled { next.insert(region) } else { next.remove(region) }
+        guard !next.isEmpty, next != hatchRegions else { return }
+        hatchRegions = next
+        defaults.set(PokedexRegion.allCases.filter(next.contains).map(\.rawValue), forKey: Self.hatchRegionsKey)
+        if let pending = state.pendingHatchID, !isHatchable(pending) {
+            state.pendingHatchID = nil
+            state.pendingForm = nil
+            prefetchedLineID = nil
+            save()
+            Task { await self.ensureEggPrefetch() }
+        }
+    }
+
+    private func isHatchable(_ speciesID: Int) -> Bool {
+        PokedexRegion.region(forDexNumber: speciesID).map(hatchRegions.contains) ?? false
+    }
+
+    /// 진화 라인을 선택한 최신 세대(최소 5세대)까지로 자른다. 이미 진행·계획된 경로는 설정을 줄여도 유지한다.
+    private func loadLine(baseID: Int, keeping pathIDs: [Int] = []) async throws -> EvoLine {
+        let ceiling = max(PokedexRegion.dexCeiling(hatchRegions), pathIDs.max() ?? 0)
+        return try await provider.line(baseSpeciesID: baseID).capped(at: ceiling)
     }
 
     /// 난이도를 반영한 알 부화 임계. 첫 실행 안내 문구도 이 값을 보여준다.
@@ -495,20 +529,29 @@ final class CompanionStore {
         dexSpecies.map { (id: $0.id, isShiny: $0.isShiny) }
     }
 
-    /// Per-region owned/total progress, in National Dex order. Drives the Pokédex generation chips.
-    var dexCompletions: [DexCompletion] {
-        DexProgress.regionCompletions(owned: ownedDexForProgress)
+    /// The Pokédex reaches the newest generation that is selected for hatching or already owned.
+    private func dexCeiling(_ owned: [(id: Int, isShiny: Bool)]) -> Int {
+        PokedexRegion.dexCeiling(hatchRegions.union(owned.compactMap { PokedexRegion.region(forDexNumber: $0.id) }))
     }
 
-    /// National (Gen 1–5) progress for the Pokédex header.
+    /// Per-region owned/total progress, in National Dex order. Drives the Pokédex generation chips.
+    var dexCompletions: [DexCompletion] {
+        let owned = ownedDexForProgress
+        return DexProgress.regionCompletions(owned: owned, ceiling: dexCeiling(owned))
+    }
+
+    /// National progress (#1 up to the dex ceiling) for the Pokédex header.
     var nationalDexProgress: (owned: Int, shinyOwned: Int, total: Int) {
-        DexProgress.nationalProgress(owned: ownedDexForProgress)
+        let owned = ownedDexForProgress
+        return DexProgress.nationalProgress(owned: owned, ceiling: dexCeiling(owned))
     }
 
     /// Every completion badge currently earned — derived, never persisted (ownership only grows).
     var earnedDexBadges: [DexBadge] {
-        DexProgress.earnedBadges(owned: ownedDexForProgress,
-                                 unownFormsCollected: state.collectedForms(speciesID: PokemonForm.unownSpeciesID).count)
+        let owned = ownedDexForProgress
+        return DexProgress.earnedBadges(owned: owned,
+                                        unownFormsCollected: state.collectedForms(speciesID: PokemonForm.unownSpeciesID).count,
+                                        ceiling: dexCeiling(owned))
     }
 
     /// Fire a one-time completion notification for every badge earned since the last check.
@@ -1654,7 +1697,7 @@ final class CompanionStore {
         let form = state.pendingForm
         let line: EvoLine
         do {
-            line = try await provider.line(baseSpeciesID: id)
+            line = try await loadLine(baseID: id)
         } catch {
             markHatchRetryDelayedIfReady(generation: generation)
             return
@@ -1739,7 +1782,7 @@ final class CompanionStore {
     private func hatchCore(baseID: Int, generation: Int, form pendingForm: PokemonForm? = nil) async {
         let line: EvoLine
         do {
-            line = try await provider.line(baseSpeciesID: baseID)
+            line = try await loadLine(baseID: baseID)
         } catch {
             markHatchRetryDelayedIfReady(generation: generation)
             AppLog.write("hatch: line fetch failed for base \(baseID) — egg kept, retry next tick")
@@ -1882,7 +1925,7 @@ final class CompanionStore {
         let generation = activeGeneration
         isHatching = true
         defer { isHatching = false }
-        if let line = try? await provider.line(baseSpeciesID: a.baseID) {
+        if let line = try? await loadLine(baseID: a.baseID, keeping: a.pathIDs + a.plannedPathIDs) {
             // await 중 사용량·민트 등 활성 상태는 계속 바뀔 수 있다. 요청 당시 스냅샷을 다시 쓰지 말고
             // 같은 개체가 아직 활성인 경우에만 최신 상태를 정규화한다.
             guard activeGeneration == generation,
@@ -1903,15 +1946,17 @@ final class CompanionStore {
         }
     }
 
-    /// 부화 종 선정 — 하드코딩 풀 없이 PokéAPI 1~5세대 base 전체(329종)에서 가중 선택.
+    /// 부화 종 선정 — 하드코딩 풀 없이 PokéAPI base 전체 중 선택한 세대(`hatchRegions`)에서 가중 선택.
     ///   ① base 인덱스(id + capture_rate)를 GraphQL 1쿼리로 취득(30일 디스크 캐시 → 보통 0콜)
-    ///   ② 가중치 = 공식 capture_rate 그대로(캐터피 255 vs 뮤츠 3 = 85:1, 전설군 ≈ 0.77%)
+    ///   ② 가중치 = 공식 capture_rate 그대로(캐터피 255 vs 뮤츠 3 = 85:1, 기본 1~5세대 풀에서 전설군 ≈ 0.77%)
     ///      단, 이미 수집한 base 는 가중치 ½(미수집 부스트 — 재부화/shiny 사냥은 열어둠)
     ///   ③ 누적 가중치에서 정확히 1롤 — 루프/재롤 없음, 시간 상한 확정적
     /// 인덱스 취득 실패(오프라인 + 캐시 없음) 시 nil → 알 유지, 다음 갱신 틱 재시도.
     private func chooseBase() async -> Int? {
         let tier = state.eggTier
-        if let full = try? await provider.baseSpeciesIndex(), !full.isEmpty {
+        if let all = try? await provider.baseSpeciesIndex(), !all.isEmpty {
+            // 세대는 base 의 도감 번호로 가른다. 비면(보증 등급이 선택 세대에 없음 등) 알 유지 — 아래 guard.
+            let full = all.filter { isHatchable($0.id) }
             // 등급 보증 알은 후보를 먼저 좁힌다 — capture_rate 상한이 곧 등급 하한이므로
             // (Rarity.captureRateCeiling) 전설도 자연히 포함된다("희귀 이상"에 전설이 들어가는 게 정상).
             // 좁힌 결과가 비면 보증을 못 지키므로 전체 풀로 폴백하지 말고 알을 유지한다(다음 틱 재시도).
@@ -1936,14 +1981,15 @@ final class CompanionStore {
         return await chooseBaseViaREST()
     }
 
-    /// REST 폴백 — animated 에셋 지원 범위에서 무작위 id 를 뽑아 base 인지 확인(rejection sampling).
+    /// REST 폴백 — 부화 지원 범위에서 무작위 id 를 뽑아 base 인지 확인(rejection sampling).
     /// GraphQL 인덱스가 죽어도 부화가 되게 한다. 가중치(capture_rate)는 생략 — 희귀도는 부화 후
     /// line() 이 실제 capture_rate 로 계산하므로 결과 개체의 등급은 정확하다. 인덱스 복구 시 가중 선택 재개.
     private func chooseBaseViaREST() async -> Int? {
         let tier = state.eggTier
         for attempt in 1...16 {
-            let ids = PokemonAssets.animatedSpeciesIDs
-            let id = Int(rng.next() % UInt64(ids.count)) + ids.lowerBound
+            // 선택 세대 번호를 이어 붙여 뽑는다. 기본(1~5세대)이면 1...649 와 같은 매핑이라 기존 롤 순서 그대로.
+            let ids = PokedexRegion.allCases.filter(hatchRegions.contains).flatMap(\.dexRange)
+            let id = ids[Int(rng.next() % UInt64(ids.count))]
             do {
                 if let bs = try await provider.baseSpecies(id: id) {
                     // 등급 보증은 가중 경로와 **같은 기준**으로 여기서도 걸러야 한다 — 이 폴백만 빠지면

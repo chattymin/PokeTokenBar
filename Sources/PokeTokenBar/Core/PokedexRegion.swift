@@ -4,9 +4,10 @@ import Foundation
 /// the companion code already uses `generation`/`activeGeneration` for egg-hatch attempt tokens.
 ///
 /// Membership is derived purely from the National Dex number — Gen 1 = 1–151, Gen 2 = 152–251,
-/// Gen 3 = 252–386, Gen 4 = 387–493, Gen 5 = 494–649 — so no PokéAPI call is needed to place a species.
+/// Gen 3 = 252–386, Gen 4 = 387–493, Gen 5 = 494–649, Gen 6 = 650–721, Gen 7 = 722–809,
+/// Gen 8 = 810–905, Gen 9 = 906–1025 — so no PokéAPI call is needed to place a species.
 enum PokedexRegion: String, CaseIterable, Codable, Sendable, Identifiable {
-    case kanto, johto, hoenn, sinnoh, unova
+    case kanto, johto, hoenn, sinnoh, unova, kalos, alola, galar, paldea
 
     var id: String { rawValue }
 
@@ -18,20 +19,30 @@ enum PokedexRegion: String, CaseIterable, Codable, Sendable, Identifiable {
         case .hoenn: return 252...386
         case .sinnoh: return 387...493
         case .unova: return 494...649
+        case .kalos: return 650...721
+        case .alola: return 722...809
+        case .galar: return 810...905
+        case .paldea: return 906...1025
         }
     }
 
     /// Number of species in the generation (what a complete regional dex requires).
     var total: Int { dexRange.count }
 
-    /// The region a National Dex number belongs to, or `nil` outside Gen 1–5.
+    /// The region a National Dex number belongs to, or `nil` outside Gen 1–9.
     static func region(forDexNumber dexNumber: Int) -> PokedexRegion? {
         allCases.first { $0.dexRange.contains(dexNumber) }
     }
 
-    /// The full Gen 1–5 National Dex.
-    static let nationalRange = 1...649
-    static var nationalTotal: Int { nationalRange.count }
+    /// Gen 1–5 — the hatch pool before later generations became opt-in, and still the default.
+    static let defaultHatchRegions: Set<PokedexRegion> = [.kanto, .johto, .hoenn, .sinnoh, .unova]
+
+    /// Highest National Dex number in play: Gen 5 at least, extended to the newest of `regions`.
+    /// Caps evolution lines and the National Dex, so a later generation's species (Sylveon,
+    /// Annihilape…) appear only once that generation is opted into.
+    static func dexCeiling(_ regions: some Sequence<PokedexRegion>) -> Int {
+        regions.reduce(PokedexRegion.unova.dexRange.upperBound) { max($0, $1.dexRange.upperBound) }
+    }
 }
 
 /// Owned/total progress for one region, including the harder shiny tier.
@@ -74,38 +85,41 @@ enum DexProgress {
 
     /// Per-region owned/total (and shiny-owned) counts. Duplicate ids contribute once per form;
     /// a species counts as shiny-owned if any owned individual of it is shiny.
-    static func regionCompletions(owned: [(id: Int, isShiny: Bool)]) -> [DexCompletion] {
+    /// Only regions up to `ceiling` are listed, so Gen 6+ chips appear once those generations are in play.
+    static func regionCompletions(owned: [(id: Int, isShiny: Bool)],
+                                  ceiling: Int = PokedexRegion.dexCeiling([])) -> [DexCompletion] {
         var shinyByID: [Int: Bool] = [:]
         for species in owned {
             shinyByID[species.id, default: false] = shinyByID[species.id, default: false] || species.isShiny
         }
-        return PokedexRegion.allCases.map { region in
+        return PokedexRegion.allCases.filter { $0.dexRange.lowerBound <= ceiling }.map { region in
             let ids = shinyByID.keys.filter { region.dexRange.contains($0) }
             let shiny = ids.filter { shinyByID[$0] == true }.count
             return DexCompletion(region: region, owned: ids.count, shinyOwned: shiny)
         }
     }
 
-    /// National (Gen 1–5) owned/total, reusing `DexCompletion` with a nil-less synthetic region slot
-    /// is avoided — national progress is returned as a plain tuple the header formats directly.
-    static func nationalProgress(owned: [(id: Int, isShiny: Bool)]) -> (owned: Int, shinyOwned: Int, total: Int) {
+    /// National Dex (#1…`ceiling`) owned/total, returned as a plain tuple the header formats directly.
+    static func nationalProgress(owned: [(id: Int, isShiny: Bool)],
+                                 ceiling: Int = PokedexRegion.dexCeiling([])) -> (owned: Int, shinyOwned: Int, total: Int) {
         var shinyByID: [Int: Bool] = [:]
-        for species in owned where PokedexRegion.nationalRange.contains(species.id) {
+        for species in owned where (1...ceiling).contains(species.id) {
             shinyByID[species.id, default: false] = shinyByID[species.id, default: false] || species.isShiny
         }
         let shiny = shinyByID.values.filter { $0 }.count
-        return (owned: shinyByID.count, shinyOwned: shiny, total: PokedexRegion.nationalTotal)
+        return (owned: shinyByID.count, shinyOwned: shiny, total: ceiling)
     }
 
     /// Every badge the player has currently earned, in a stable order (regions, then Unown, then national).
-    static func earnedBadges(owned: [(id: Int, isShiny: Bool)], unownFormsCollected: Int) -> [DexBadge] {
+    static func earnedBadges(owned: [(id: Int, isShiny: Bool)], unownFormsCollected: Int,
+                             ceiling: Int = PokedexRegion.dexCeiling([])) -> [DexBadge] {
         var badges: [DexBadge] = []
-        for completion in regionCompletions(owned: owned) {
+        for completion in regionCompletions(owned: owned, ceiling: ceiling) {
             if completion.isComplete { badges.append(.region(completion.region)) }
             if completion.isShinyComplete { badges.append(.regionShiny(completion.region)) }
         }
         if unownFormsCollected >= unownTotal { badges.append(.unown) }
-        let national = nationalProgress(owned: owned)
+        let national = nationalProgress(owned: owned, ceiling: ceiling)
         if national.owned >= national.total { badges.append(.national) }
         if national.shinyOwned >= national.total { badges.append(.nationalShiny) }
         return badges

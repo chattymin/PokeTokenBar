@@ -319,10 +319,15 @@ struct CandyGrant: Equatable, Sendable {
     let count: Int
 }
 
-/// 현재 서비스가 제공하는 움직이는 포켓몬 스프라이트 범위.
-/// PokéAPI 의 Gen-V animated 에셋은 전국도감 #1...649까지만 존재한다.
+/// 현재 서비스가 부화·진화 대상으로 지원하는 종과 움직이는 스프라이트 범위.
+/// Gen-V 이후 종은 PokéAPI 정적 스프라이트로 표시한다.
 enum PokemonAssets {
+    static let supportedSpeciesIDs = 1...1025
     static let animatedSpeciesIDs = 1...649
+
+    static func hasSupportedSpecies(speciesID: Int) -> Bool {
+        supportedSpeciesIDs.contains(speciesID)
+    }
 
     static func hasAnimatedSprite(speciesID: Int) -> Bool {
         animatedSpeciesIDs.contains(speciesID)
@@ -346,10 +351,10 @@ struct EvoNode: Codable, Sendable {
         children.isEmpty ? [speciesID] : children.flatMap(\.finalIDs)
     }
 
-    /// 서비스에 GIF 에셋이 있는 종만 남긴 진화 트리. 지원하지 않는 종부터 그 하위 체인도 제외한다.
-    func keepingAnimatedSprites() -> EvoNode? {
-        guard PokemonAssets.hasAnimatedSprite(speciesID: speciesID) else { return nil }
-        return EvoNode(speciesID: speciesID, children: children.compactMap { $0.keepingAnimatedSprites() })
+    /// 서비스가 지원하고 `maxID` 이하인 종만 남긴 진화 트리. 벗어난 종부터 그 하위 체인도 제외한다.
+    func keepingSupportedSpecies(upTo maxID: Int = PokemonAssets.supportedSpeciesIDs.upperBound) -> EvoNode? {
+        guard PokemonAssets.hasSupportedSpecies(speciesID: speciesID), speciesID <= maxID else { return nil }
+        return EvoNode(speciesID: speciesID, children: children.compactMap { $0.keepingSupportedSpecies(upTo: maxID) })
     }
 }
 
@@ -385,9 +390,15 @@ struct EvoLine: Sendable {
 
     init(baseID: Int, tree: EvoNode, rarity: Rarity, names: [Int: [String: String]]) {
         self.baseID = baseID
-        self.tree = tree.keepingAnimatedSprites() ?? EvoNode(speciesID: baseID, children: [])
+        self.tree = tree.keepingSupportedSpecies() ?? EvoNode(speciesID: baseID, children: [])
         self.rarity = rarity
         self.names = names
+    }
+
+    /// 도감 번호 `maxID` 를 넘는 진화형을 뺀 라인 — 선택하지 않은 후대 세대 진화형(님피아 등)이 나오지 않게.
+    func capped(at maxID: Int) -> EvoLine {
+        EvoLine(baseID: baseID, tree: tree.keepingSupportedSpecies(upTo: maxID) ?? EvoNode(speciesID: baseID, children: []),
+                rarity: rarity, names: names)
     }
 
     func localizedName(_ id: Int, _ lang: AppLanguage) -> String {
@@ -822,4 +833,4 @@ struct CompanionState: Codable, Sendable {
 }
 
 // NOTE: 부화 후보는 더 이상 하드코딩하지 않는다 — CompanionStore.chooseBase() 가
-// PokéAPI 전수(1~5세대)를 capture_rate 가중 rejection sampling 으로 선정한다.
+// PokéAPI 전수 중 선택한 세대를 capture_rate 가중 rejection sampling 으로 선정한다.
