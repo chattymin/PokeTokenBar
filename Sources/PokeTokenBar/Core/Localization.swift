@@ -327,6 +327,8 @@ struct L {
     // MARK: 설정
     var refreshInterval: String { t("새로고침 간격", "Refresh interval", "更新間隔", "Intervalo de actualización", "Intervalle d'actualisation", "Intervalo de atualização", "Aktualisierungsintervall", "Интервал обновления") }
     var language: String { t("언어", "Language", "言語", "Idioma", "Langue", "Idioma", "Sprache", "Язык") }
+    var pokemonNameLanguage: String { t("포켓몬 이름", "Pokémon names", "ポケモンの名前", "Nombres de Pokémon", "Noms des Pokémon", "Nomes dos Pokémon", "Pokémon-Namen", "Имена покемонов") }
+    var sameAsAppLanguage: String { t("앱 언어와 같게", "Same as app language", "アプリの言語と同じ", "Igual que la app", "Comme l’app", "Igual ao app", "Wie App-Sprache", "Как в приложении") }
     var menuBarItems: String { t("메뉴바 표시 항목 (복수 선택)", "Menu bar items (multi-select)", "メニューバー表示項目（複数選択）", "Elementos de la barra de menús (selección múltiple)", "Éléments de la barre des menus (sélection multiple)", "Itens da barra de menus (seleção múltipla)", "Elemente der Menüleiste (Mehrfachauswahl)", "Элементы строки меню (можно несколько)") }
     var todayTokensShort: String { t("오늘 토큰", "Today's tokens", "本日のトークン", "Tokens de hoy", "Tokens du jour", "Tokens de hoje", "Heutige Tokens", "Токены за сегодня") }
     var todayCost: String { t("오늘 비용 ($)", "Today's cost ($)", "本日のコスト ($)", "Coste de hoy ($)", "Coût du jour ($)", "Custo de hoje ($)", "Heutige Kosten ($)", "Стоимость за сегодня ($)") }

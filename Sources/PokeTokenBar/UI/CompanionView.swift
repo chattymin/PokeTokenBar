@@ -1828,7 +1828,7 @@ struct PokemonDetailView: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: columns), spacing: 4) {
                 ForEach(allForms, id: \.self) { form in
                     let owned = forms.first { $0.form == form }
-                    let label = PokemonForm.label(speciesID: species.id, form: form, language: store.language) ?? ""
+                    let label = PokemonForm.label(speciesID: species.id, form: form, language: store.nameLanguage) ?? ""
                     Button {
                         selectedForm = form
                         selectedInstanceID = ""
@@ -2256,7 +2256,7 @@ private struct DexEntryRow: View {
         .padding(Self.cardPadding)
         .background(Color.secondary.opacity(0.06))
         .clipShape(RoundedRectangle(cornerRadius: 10))
-        .task(id: "\(entry.id)-\(store.language.rawValue)") {
+        .task(id: "\(entry.id)-\(store.nameLanguage.rawValue)") {
             resolved = await store.dexResolveChainNames(entry)
         }
     }

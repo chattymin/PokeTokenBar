@@ -71,6 +71,8 @@ final class CompanionStore {
     private(set) var growthDifficulty: Double
     /// 상점 배율 — 아이템·알 가격에 곱한다. 낮을수록 싸다.
     private(set) var shopDifficulty: Double
+    /// 포켓몬 이름(종 + 폼)만 다른 언어로 — nil 이면 앱 언어를 따른다. 난이도와 같은 이유로 UserDefaults.
+    private(set) var pokemonNameLanguageOverride: AppLanguage?
 
     init(provider: any PokeProviding = PokeAPIClient.shared,
          detailProvider: (any PokemonDetailProviding)? = nil,
@@ -93,6 +95,7 @@ final class CompanionStore {
         growthDifficulty = PokemonBalance.clampDifficulty(storedGrowth)
         shopDifficulty = PokemonBalance.clampDifficulty(
             defaults.object(forKey: "shopDifficulty") as? Double ?? PokemonBalance.defaultDifficulty)
+        pokemonNameLanguageOverride = defaults.string(forKey: "pokemonNameLanguage").flatMap(AppLanguage.init(rawValue:))
         load()
         if previousGrowth != growthDifficulty {
             rescaleBankedGrowth(from: previousGrowth, to: growthDifficulty)
@@ -118,6 +121,12 @@ final class CompanionStore {
 
     var language: AppLanguage { state.language }
     func setLanguage(_ lang: AppLanguage) { state.language = lang; save() }
+    /// 포켓몬 종·폼 이름에 쓰는 언어. UI 문자열·성격·기술·특성·타입은 계속 `language`.
+    var nameLanguage: AppLanguage { pokemonNameLanguageOverride ?? state.language }
+    func setPokemonNameLanguage(_ lang: AppLanguage?) {
+        pokemonNameLanguageOverride = lang
+        defaults.set(lang?.rawValue, forKey: "pokemonNameLanguage")
+    }
 
     // MARK: 난이도 — 저장할 때만 적용
 
@@ -257,7 +266,7 @@ final class CompanionStore {
 
     var displayName: String {
         guard let a = state.active, let line = currentLine else { return "Token Egg" }
-        return formDisplayName(line.localizedName(a.currentID, state.language),
+        return formDisplayName(line.localizedName(a.currentID, nameLanguage),
                                speciesID: a.currentID, form: currentForm)
     }
     var currentSpeciesID: Int? { state.active?.currentID }
@@ -582,7 +591,7 @@ final class CompanionStore {
             ($0.key.speciesID, PokemonForm.sortOrder($0.key.form, speciesID: $0.key.speciesID))
                 < ($1.key.speciesID, PokemonForm.sortOrder($1.key.form, speciesID: $1.key.speciesID))
         }.map { key, a in
-            let name = a.names.flatMap { state.language.resolveName($0) } ?? "#\(key.speciesID)"
+            let name = a.names.flatMap { nameLanguage.resolveName($0) } ?? "#\(key.speciesID)"
             return DexSpecies(
                 id: key.speciesID,
                 name: groupForms ? formDisplayName(name, speciesID: key.speciesID, form: key.form) : name,
@@ -598,11 +607,11 @@ final class CompanionStore {
     /// Resolves the primary localized name of an individual final species for sorting and display.
     func dexEntryName(_ entry: DexEntry) -> String {
         let targetID = entry.finalID
-        if let stored = entry.names?[targetID], let localized = state.language.resolveName(stored) {
+        if let stored = entry.names?[targetID], let localized = nameLanguage.resolveName(stored) {
             return localized
         }
         for id in entry.chainOrder.reversed() {
-            if let stored = entry.names?[id], let localized = state.language.resolveName(stored) {
+            if let stored = entry.names?[id], let localized = nameLanguage.resolveName(stored) {
                 return localized
             }
         }
@@ -809,7 +818,7 @@ final class CompanionStore {
     /// 없으면 nil(뷰가 async 조회로 폴백).
     func dexStoredChainNames(_ entry: DexEntry) -> [Int: String]? {
         guard let names = entry.names, !names.isEmpty else { return nil }
-        return names.compactMapValues { state.language.resolveName($0) }
+        return names.compactMapValues { nameLanguage.resolveName($0) }
     }
 
     /// Refresh missing/legacy multilingual names; current versions require no lookup.
@@ -856,7 +865,7 @@ final class CompanionStore {
         save()
         let chainNames = refreshed(entry).names ?? [:]
         return Dictionary(uniqueKeysWithValues: entry.chainOrder.map { id in
-            (id, chainNames[id].flatMap { state.language.resolveName($0) } ?? "#\(id)")
+            (id, chainNames[id].flatMap { nameLanguage.resolveName($0) } ?? "#\(id)")
         })
     }
 
@@ -1042,9 +1051,9 @@ final class CompanionStore {
                 } else if detailProvider != nil {
                     Task { await self.loadPokemonDetails(speciesID: next.speciesID) }
                 }
-                let oldName = formDisplayName(line.localizedName(a.currentID, state.language),
+                let oldName = formDisplayName(line.localizedName(a.currentID, nameLanguage),
                                               speciesID: a.currentID, form: a.form)
-                let newName = formDisplayName(line.localizedName(next.speciesID, state.language),
+                let newName = formDisplayName(line.localizedName(next.speciesID, nameLanguage),
                                               speciesID: next.speciesID, form: a.form)
                 justEvolvedTo = newName
                 fireCelebration(.evolve)
@@ -1135,7 +1144,7 @@ final class CompanionStore {
                                       Dictionary(uniqueKeysWithValues:
                                           a.pathIDs.compactMap { id in line.names[id].map { (id, $0) } })
                                   }, form: a.form, prayers: a.prayers))
-        let name = formDisplayName(currentLine?.localizedName(finalID, state.language) ?? "",
+        let name = formDisplayName(currentLine?.localizedName(finalID, nameLanguage) ?? "",
                                    speciesID: finalID, form: a.form)
         justGraduated = name
         notifyCompanionEvent(l.notifGraduateTitle, l.notifGraduateBody(name))
@@ -1704,7 +1713,7 @@ final class CompanionStore {
     }
 
     func formDisplayName(_ name: String, speciesID: Int, form: PokemonForm?) -> String {
-        PokemonForm.displayName(name, speciesID: speciesID, form: form, language: state.language)
+        PokemonForm.displayName(name, speciesID: speciesID, form: form, language: nameLanguage)
     }
 
     func hatch(baseID: Int) async {
@@ -1802,7 +1811,7 @@ final class CompanionStore {
                                 isShiny: isShiny, nature: nature, profile: profile, hasGrowthBoost: hasGrowthBoost,
                                 dittoDisguise: dittoDisguise, form: form, prayers: prayers)
         AppLog.write("hatch: base=\(line.baseID) rarity=\(line.rarity) shiny=\(isShiny) forms=\(evolutionPlan.count) boost=\(hasGrowthBoost) ditto=\(dittoDisguise != nil)")
-        let name = formDisplayName(line.localizedName(line.baseID, state.language),
+        let name = formDisplayName(line.localizedName(line.baseID, nameLanguage),
                                    speciesID: line.baseID, form: form)
         let hatchBody: String
         if let prayers, prayers.count > 0 {
@@ -1839,7 +1848,7 @@ final class CompanionStore {
               var m = state.active, m.dittoDisguise != nil, !m.dittoRevealed else { return }
         let latestFirstEvoThr = stageThreshold(for: m)
         guard m.usedAtStage >= latestFirstEvoThr else { return }
-        let disguiseName = currentLine?.localizedName(m.baseID, state.language) ?? "#\(m.baseID)"
+        let disguiseName = currentLine?.localizedName(m.baseID, nameLanguage) ?? "#\(m.baseID)"
         let carryOver = max(0, m.usedAtStage - latestFirstEvoThr)   // 위장체 첫 진화 초과분 → 메타몽 성장 이월
         // 메타몽으로 전환 — rarity/forms 는 로드한 라인에서, isShiny/nature/dittoDisguise 는 유지.
         let previousRarity = m.rarity
