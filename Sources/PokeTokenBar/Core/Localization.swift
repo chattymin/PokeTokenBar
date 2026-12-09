@@ -410,6 +410,17 @@ struct L {
     }
     var representativeBadge: String { t("대표", "Representative", "代表", "Representante", "Représentatif", "Representante", "Repräsentativ", "Основной") }
     // MARK: 난이도
+    var hatchRegionsSectionTitle: String { t("부화 세대", "Hatch generations", "孵化する世代", "Generaciones de eclosión", "Générations d'éclosion", "Gerações de eclosão", "Schlüpf-Generationen", "Поколения для вылупления") }
+    var hatchRegionsHint: String {
+        t("선택한 세대의 포켓몬만 알에서 나와요. 6세대부터는 정지 스프라이트로 보이고, 그 세대를 켜야 해당 진화형과 도감도 열려요.",
+          "Only Pokémon from the selected generations hatch. Gen 6 and later use still sprites, and turning one on also unlocks its evolutions and Pokédex section.",
+          "選んだ世代のポケモンだけがタマゴから生まれます。第6世代以降は静止画で表示され、オンにするとその世代の進化形と図鑑も開きます。",
+          "Solo eclosionan Pokémon de las generaciones elegidas. Desde la 6.ª generación se usan sprites estáticos; activarla también desbloquea sus evoluciones y su sección de la Pokédex.",
+          "Seuls les Pokémon des générations choisies éclosent. À partir de la 6e génération, les sprites sont fixes ; l'activer débloque aussi ses évolutions et sa section du Pokédex.",
+          "Só eclodem Pokémon das gerações selecionadas. A partir da 6ª geração os sprites são estáticos; ativá-la também libera suas evoluções e sua seção da Pokédex.",
+          "Nur Pokémon aus den gewählten Generationen schlüpfen. Ab Generation 6 werden Standbilder gezeigt; das Einschalten schaltet auch ihre Entwicklungen und ihren Pokédex-Bereich frei.",
+          "Из яиц вылупляются только покемоны выбранных поколений. С 6-го поколения спрайты статичные; включение поколения также открывает его эволюции и раздел Покедекса.")
+    }
     var difficultySectionTitle: String { t("난이도", "Difficulty", "難易度", "Dificultad", "Difficulté", "Dificuldade", "Schwierigkeit", "Сложность") }
     var difficultyGrowthLabel: String { t("성장", "Growth", "成長", "Crecimiento", "Croissance", "Crescimento", "Wachstum", "Рост") }
     var difficultyShopLabel: String { t("상점 가격", "Shop prices", "ショップ価格", "Precios de la tienda", "Prix de la boutique", "Preços da loja", "Shop-Preise", "Цены в магазине") }
@@ -1462,6 +1473,10 @@ struct L {
         case .hoenn: return t("호연", "Hoenn", "ホウエン", "Hoenn", "Hoenn", "Hoenn", "Hoenn", "Хоэнн")
         case .sinnoh: return t("신오", "Sinnoh", "シンオウ", "Sinnoh", "Sinnoh", "Sinnoh", "Sinnoh", "Синно")
         case .unova: return t("하나", "Unova", "イッシュ", "Teselia", "Unys", "Unova", "Einall", "Юнова")
+        case .kalos: return t("칼로스", "Kalos", "カロス", "Kalos", "Kalos", "Kalos", "Kalos", "Калос")
+        case .alola: return t("알로라", "Alola", "アローラ", "Alola", "Alola", "Alola", "Alola", "Алола")
+        case .galar: return t("가라르", "Galar", "ガラル", "Galar", "Galar", "Galar", "Galar", "Галар")
+        case .paldea: return t("팔데아", "Paldea", "パルデア", "Paldea", "Paldea", "Paldea", "Paldea", "Пальдея")
         }
     }
 

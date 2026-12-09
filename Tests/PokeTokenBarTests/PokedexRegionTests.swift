@@ -19,10 +19,13 @@ final class PokedexRegionTests: XCTestCase {
         XCTAssertEqual(PokedexRegion.region(forDexNumber: 649), .unova)
     }
 
-    func testRegionIsNilOutsideGen1Through5() {
+    func testRegionIsNilOutsideGen1Through9() {
         XCTAssertNil(PokedexRegion.region(forDexNumber: 0))
         XCTAssertNil(PokedexRegion.region(forDexNumber: -5))
-        XCTAssertNil(PokedexRegion.region(forDexNumber: 650))
+        XCTAssertEqual(PokedexRegion.region(forDexNumber: 650), .kalos)
+        XCTAssertEqual(PokedexRegion.region(forDexNumber: 905), .galar)
+        XCTAssertEqual(PokedexRegion.region(forDexNumber: 1025), .paldea)
+        XCTAssertNil(PokedexRegion.region(forDexNumber: 1026))
         XCTAssertNil(PokedexRegion.region(forDexNumber: 10_000))
     }
 
@@ -32,6 +35,10 @@ final class PokedexRegionTests: XCTestCase {
         XCTAssertEqual(PokedexRegion.hoenn.total, 135)
         XCTAssertEqual(PokedexRegion.sinnoh.total, 107)
         XCTAssertEqual(PokedexRegion.unova.total, 156)
+        XCTAssertEqual(PokedexRegion.kalos.total, 72)
+        XCTAssertEqual(PokedexRegion.alola.total, 88)
+        XCTAssertEqual(PokedexRegion.galar.total, 96)
+        XCTAssertEqual(PokedexRegion.paldea.total, 120)
     }
 
     func testIdentifiableIdsAreStable() {
@@ -39,9 +46,33 @@ final class PokedexRegionTests: XCTestCase {
         XCTAssertEqual(DexCompletion(region: .sinnoh, owned: 3, shinyOwned: 0).id, "sinnoh")
     }
 
-    func testNationalTotalIsSumOfAllRegions() {
-        XCTAssertEqual(PokedexRegion.allCases.map(\.total).reduce(0, +), PokedexRegion.nationalTotal)
-        XCTAssertEqual(PokedexRegion.nationalTotal, 649)
+    func testRegionTotalsSumToTheLastSupportedSpecies() {
+        XCTAssertEqual(PokedexRegion.allCases.map(\.total).reduce(0, +), PokemonAssets.supportedSpeciesIDs.upperBound)
+    }
+
+    // MARK: dex ceiling — Gen 1–5 by default, extended only by opted-in later generations
+
+    func testDexCeilingStaysAtGenFiveUnlessALaterRegionIsIncluded() {
+        XCTAssertEqual(PokedexRegion.dexCeiling([]), 649)
+        XCTAssertEqual(PokedexRegion.dexCeiling(PokedexRegion.defaultHatchRegions), 649)
+        XCTAssertEqual(PokedexRegion.dexCeiling([.kanto]), 649, "narrowing the pool never shrinks the dex below Gen 5")
+        XCTAssertEqual(PokedexRegion.dexCeiling([.kanto, .alola]), 809)
+        XCTAssertEqual(PokedexRegion.dexCeiling(PokedexRegion.allCases), 1025)
+    }
+
+    func testDefaultHatchRegionsAreGenOneThroughFive() {
+        XCTAssertEqual(PokedexRegion.defaultHatchRegions, [.kanto, .johto, .hoenn, .sinnoh, .unova])
+    }
+
+    func testLaterRegionsAndNationalTotalFollowTheCeiling() {
+        let owned: [(id: Int, isShiny: Bool)] = [(1, false), (700, false)]
+        XCTAssertEqual(DexProgress.regionCompletions(owned: owned).map(\.region), Array(PokedexRegion.allCases.prefix(5)))
+        XCTAssertEqual(DexProgress.nationalProgress(owned: owned).total, 649)
+        XCTAssertEqual(DexProgress.nationalProgress(owned: owned).owned, 1, "#700 is outside a Gen 1–5 national dex")
+        let kalos = PokedexRegion.dexCeiling([.kalos])
+        XCTAssertEqual(DexProgress.regionCompletions(owned: owned, ceiling: kalos).last?.region, .kalos)
+        XCTAssertEqual(DexProgress.nationalProgress(owned: owned, ceiling: kalos).total, 721)
+        XCTAssertEqual(DexProgress.nationalProgress(owned: owned, ceiling: kalos).owned, 2)
     }
 
     func testRegionRangesAreContiguousAndNonOverlapping() {
@@ -50,7 +81,7 @@ final class PokedexRegionTests: XCTestCase {
             XCTAssertEqual(lower.dexRange.upperBound + 1, upper.dexRange.lowerBound)
         }
         XCTAssertEqual(ordered.first?.dexRange.lowerBound, 1)
-        XCTAssertEqual(ordered.last?.dexRange.upperBound, PokedexRegion.nationalTotal)
+        XCTAssertEqual(ordered.last?.dexRange.upperBound, PokemonAssets.supportedSpeciesIDs.upperBound)
     }
 
     // MARK: regionCompletions
@@ -59,7 +90,7 @@ final class PokedexRegionTests: XCTestCase {
         let owned: [(id: Int, isShiny: Bool)] = [
             (1, false), (4, false), (7, false),   // Kanto
             (152, false),                          // Johto
-            (999, false),                          // out of range, ignored
+            (1026, false),                         // out of range, ignored
         ]
         let completions = DexProgress.regionCompletions(owned: owned)
         let kanto = completions.first { $0.region == .kanto }
@@ -122,15 +153,18 @@ final class PokedexRegionTests: XCTestCase {
     }
 
     func testNationalBadgeRequiresEverySpecies() {
-        let full = PokedexRegion.nationalRange.map { (id: $0, isShiny: false) }
+        let full = (1...649).map { (id: $0, isShiny: false) }
         let badges = DexProgress.earnedBadges(owned: full, unownFormsCollected: 0)
         XCTAssertTrue(badges.contains(.national))
         XCTAssertFalse(badges.contains(.nationalShiny))
-        XCTAssertTrue(PokedexRegion.allCases.allSatisfy { badges.contains(.region($0)) })
+        XCTAssertTrue(PokedexRegion.defaultHatchRegions.allSatisfy { badges.contains(.region($0)) })
+        // Opting into Kalos moves the goal: the Gen 1–5 national dex is no longer complete.
+        XCTAssertFalse(DexProgress.earnedBadges(owned: full, unownFormsCollected: 0,
+                                                ceiling: PokedexRegion.dexCeiling([.kalos])).contains(.national))
     }
 
     func testNationalShinyBadgeRequiresEverySpeciesShiny() {
-        let full = PokedexRegion.nationalRange.map { (id: $0, isShiny: true) }
+        let full = (1...649).map { (id: $0, isShiny: true) }
         let badges = DexProgress.earnedBadges(owned: full, unownFormsCollected: 0)
         XCTAssertTrue(badges.contains(.national))
         XCTAssertTrue(badges.contains(.nationalShiny))
