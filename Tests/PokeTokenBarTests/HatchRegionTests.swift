@@ -25,8 +25,8 @@ private struct RegionRESTProvider: PokeProviding {
 
 @MainActor
 final class HatchRegionTests: XCTestCase {
-    private var defaults: UserDefaults!
-    private var suiteName = ""
+    nonisolated(unsafe) private var defaults: UserDefaults!
+    nonisolated(unsafe) private var suiteName = ""
 
     override func setUp() {
         suiteName = "ptb-hatch-regions-\(UUID().uuidString)"
