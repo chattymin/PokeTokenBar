@@ -676,6 +676,18 @@ read_when:
   `testMenuPrefersTheSessionLimitOverTheWeeklyOne`·`testHeadlineWindowPicksTheSessionThenTheWeeklyWindow`,
   `AdditionalClaudeAccountsTests.testTheMenuToolTipOnlyNamesAnAccountBehindAShownPercentage`.
 
+- **A cumulative session total is not usage on the session's start day.** Hermes writes token and
+  cost totals per session; the reader dated each whole session at `started_at` and selected only
+  sessions *started* in the scan window. A session kept open for weeks counted entirely on its
+  first day, later days showed zero, and once it started before the window its recent use vanished.
+  Fixtures had one session per day, so start day and activity day always matched. The reader now
+  splits the total by the session's distinct assistant-message timestamps per local day (compaction
+  copies keep the original timestamp), picks sessions by any recent activity, and replaces rather
+  than keep-max merges the previous scan because a day's share shrinks as later days are added.
+  The split is an estimate; exact per-day values need per-call usage from the source. Sweep: other
+  session-shaped sources already anchor per turn (Aside `last_message_timestamp`, Devin per message).
+  Guards: `HermesDailyAttributionTests`.
+
 ## 빌드·도구체인
 
 - **새 SDK에서 통과해도 CI의 AppKit Sendable 선언을 가정하지 마라.** 동시 캐시 로드 테스트가
