@@ -614,6 +614,95 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertFalse(s.setRepresentativeSpeciesID(999), "도감 밖 종은 새로 저장할 수도 없다")
     }
 
+    // MARK: Desktop showcase
+
+    private func showcaseStore(dexChains: [[Int]], shinyBases: Set<Int> = [], extraJSON: String = "") throws
+        -> (CompanionStore, URL) {
+        let dex = dexChains.map {
+            DexEntry(baseID: $0[0], finalID: $0[$0.count - 1], chainOrder: $0, rarity: .common,
+                     caughtAt: fixedNow, isShiny: shinyBases.contains($0[0]))
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("poke-\(UUID().uuidString).json")
+        let dexJSON = String(decoding: try JSONEncoder().encode(dex), as: UTF8.self)
+        try Data(#"{"dex":\#(dexJSON)\#(extraJSON)}"#.utf8).write(to: url)
+        let s = CompanionStore(provider: StubProvider(value: linear3), clock: { fixedNow },
+                               fileURL: url, rng: SeededRNG(seed: 7))
+        return (s, url)
+    }
+
+    /// Owned species go on the showcase in order, keep their shiny colour, and survive a restart.
+    func testShowcaseAddsOwnedSpeciesInOrderAndPersists() throws {
+        let (s, url) = try showcaseStore(dexChains: [[1, 2, 3], [20]], shinyBases: [20])
+        XCTAssertTrue(s.toggleShowcase(speciesID: 3))
+        XCTAssertTrue(s.toggleShowcase(speciesID: 20))
+        XCTAssertEqual(s.showcaseSubjects.map(\.speciesID), [3, 20])
+        XCTAssertEqual(s.showcaseSubjects.map(\.isShiny), [false, true])
+
+        let reloaded = CompanionStore(provider: StubProvider(value: linear3), clock: { fixedNow },
+                                      fileURL: url, rng: SeededRNG(seed: 7))
+        XCTAssertEqual(reloaded.showcaseSubjects.map(\.speciesID), [3, 20])
+    }
+
+    /// Toggling a shown species takes it down; the representative pin is a separate choice and stays.
+    func testShowcaseToggleRemovesAndLeavesRepresentativeAlone() throws {
+        let (s, _) = try showcaseStore(dexChains: [[1, 2, 3]])
+        XCTAssertTrue(s.setRepresentativeSpeciesID(2))
+        XCTAssertTrue(s.toggleShowcase(speciesID: 2))
+        XCTAssertTrue(s.toggleShowcase(speciesID: 2))
+        XCTAssertTrue(s.showcaseSubjects.isEmpty)
+        XCTAssertEqual(s.representativeSpeciesID, 2)
+    }
+
+    /// Unowned species are refused, and a full showcase refuses one more without dropping anything.
+    func testShowcaseRejectsUnownedSpeciesAndRespectsTheLimit() throws {
+        let chains = (0..<(CompanionState.showcaseLimit + 1)).map { [100 + $0] }
+        let (s, _) = try showcaseStore(dexChains: chains)
+        XCTAssertFalse(s.toggleShowcase(speciesID: 999))
+        for chain in chains.prefix(CompanionState.showcaseLimit) {
+            XCTAssertTrue(s.toggleShowcase(speciesID: chain[0]))
+        }
+        XCTAssertTrue(s.isShowcaseFull)
+        XCTAssertFalse(s.toggleShowcase(speciesID: chains.last![0]), "a full showcase takes no more")
+        XCTAssertEqual(s.showcaseSubjects.count, CompanionState.showcaseLimit)
+        XCTAssertTrue(s.toggleShowcase(speciesID: 100), "removing still works while full")
+        XCTAssertFalse(s.isShowcaseFull)
+    }
+
+    /// A hand-edited or merged save cannot put unowned, duplicate or excess pets on the desktop.
+    func testShowcaseDropsUnownedDuplicateAndExcessEntriesAtLoad() throws {
+        let chains = (0..<(CompanionState.showcaseLimit + 2)).map { [100 + $0] }
+        let entries = ([999, 100, 100] + chains.map { $0[0] }).map { #"{"speciesID":\#($0)}"# }
+        let extra = #","showcase":[\#(entries.joined(separator: ",")),"broken"]"#
+        let (s, _) = try showcaseStore(dexChains: chains, extraJSON: extra)
+        XCTAssertEqual(s.showcaseSubjects.map(\.speciesID),
+                       Array(100..<(100 + CompanionState.showcaseLimit)))
+    }
+
+    /// The panels watch only this cache, so a toggle must notify at once.
+    func testShowcaseSubjectsNotifyImmediately() throws {
+        let (s, _) = try showcaseStore(dexChains: [[1]])
+        nonisolated(unsafe) var didChange = false
+        withObservationTracking {
+            _ = s.showcaseSubjects
+        } onChange: {
+            didChange = true
+        }
+        XCTAssertTrue(s.toggleShowcase(speciesID: 1))
+        XCTAssertTrue(didChange)
+    }
+
+    /// Default spots run right to left along the bottom, left of the floating pet's corner, and stay on screen.
+    func testShowcaseDefaultOriginsLineUpLeftOfTheFloatingPet() {
+        let visible = NSRect(x: 0, y: 25, width: 1440, height: 875)
+        let first = ShowcaseController.defaultOrigin(slot: 0, petSize: 96, visibleFrame: visible)
+        let second = ShowcaseController.defaultOrigin(slot: 1, petSize: 96, visibleFrame: visible)
+        XCTAssertEqual(first.y, visible.minY + ShowcaseController.screenInset)
+        XCTAssertEqual(first.x, 1440 - 24 - 96 - (96 + 16))
+        XCTAssertEqual(second.x, first.x - (96 + 16))
+        let far = ShowcaseController.defaultOrigin(slot: 40, petSize: 96, visibleFrame: visible)
+        XCTAssertEqual(far.x, visible.minX + ShowcaseController.screenInset, "never placed off the left edge")
+    }
+
     /// 위장 메타몽은 리빌 전까지 이로치를 숨긴다 — 도감도 그 규칙을 따라야 한다
     /// (currentIsShiny 를 재사용하는 지점. 직접 isShiny 를 읽으면 정체가 미리 새어 나간다).
     func testDexSpeciesHidesShinyWhileDittoIsDisguised() throws {
