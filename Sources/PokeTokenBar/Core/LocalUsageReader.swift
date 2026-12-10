@@ -1735,12 +1735,31 @@ enum LocalUsageReader {
     }
 
     private static func parseOmpLine(_ line: String, file: String, fmt: DateFormatter) -> Entry? {
+        parsePiFormatUsageLine(line, defaultModel: "omp", fmt: fmt) { envelope, _ in
+            // Message ids are 8-hex, unique only within a session → scope by file name.
+            "omp|" + file + "|" + ((envelope["id"] as? String) ?? UUID().uuidString)
+        }
+    }
+
+    /// One pi-format (oh-my-pi lineage) session line → Entry. Shared by omp and GJC, whose writers
+    /// persist the same envelope and `Usage` shape; only the entry identity differs, so the caller
+    /// supplies it from the envelope and (for `message` lines) the message object.
+    ///
+    /// Counted: `type:"message"` + `role:"assistant"` `message.usage` (aborted/error skipped) and
+    /// `compaction`/`branch_summary` envelope `usage`. `input` is already non-cached input and
+    /// `output` already includes reasoning, so the four buckets are summed as-is. The recorded
+    /// `usage.cost.total` is a model price-table estimate; an explicit zero is preserved.
+    private static func parsePiFormatUsageLine(
+        _ line: String, defaultModel: String, fmt: DateFormatter,
+        entryID: (_ envelope: [String: Any], _ message: [String: Any]?) -> String
+    ) -> Entry? {
         guard let data = line.data(using: .utf8),
               let envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = envelope["type"] as? String else { return nil }
         let usage: [String: Any]
         let date: Date?
-        var model = "omp"
+        var messageObject: [String: Any]?
+        var model = defaultModel
         switch type {
         case "message":
             guard let message = envelope["message"] as? [String: Any],
@@ -1749,8 +1768,9 @@ enum LocalUsageReader {
                   message["stopReason"] as? String != "error",
                   let messageUsage = message["usage"] as? [String: Any] else { return nil }
             usage = messageUsage
-            model = (message["model"] as? String) ?? "omp"
+            model = (message["model"] as? String) ?? defaultModel
             date = piMessageDate(message, envelope: envelope)
+            messageObject = message
         case "compaction", "branch_summary":
             usage = envelope["usage"] as? [String: Any] ?? [:]
             date = piEnvelopeDate(envelope)
@@ -1758,9 +1778,8 @@ enum LocalUsageReader {
             return nil
         }
         guard let date, !usage.isEmpty else { return nil }
-        // Message ids are 8-hex, unique only within a session → scope by file name.
-        let id = "omp|" + file + "|" + ((envelope["id"] as? String) ?? UUID().uuidString)
-        // OMP records its own model-price estimate. Preserve an explicit zero as well as positives.
+        let id = entryID(envelope, messageObject)
+        // The writer records its own model-price estimate. Preserve an explicit zero as well as positives.
         let cost = (usage["cost"] as? [String: Any]).flatMap { doubleOrNil($0["total"]) }
             .flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
 
@@ -1780,6 +1799,91 @@ enum LocalUsageReader {
         return Entry(id: id, date: date, localDay: fmt.string(from: date), model: model,
                      input: total, output: 0, cacheWrite: 0, cacheRead: 0, explicitCost: cost,
                      costIsEstimate: true, costUnavailable: true)
+    }
+
+    // MARK: GJC (gajae-code)
+
+    /// Install default: `~/.gjc/agent/sessions` (gajae-code `packages/utils/src/dirs.ts`,
+    /// `getSessionsDir()` = `<agentDir>/sessions`, agent dir `~/.gjc/agent`).
+    static let defaultGjcSessionsPath = ".gjc/agent/sessions"
+
+    /// Scanner/cache share this one root list (same multi-root shape as `ompSessionRoots`).
+    static var gjcSessionRoots: [URL] {
+        computeGjcSessionRoots()
+    }
+
+    /// Default root + `$GJC_CODING_AGENT_DIR/sessions`. gajae-code resolves its agent dir as
+    /// `GJC_CODING_AGENT_DIR ?? PI_CODING_AGENT_DIR ?? ~/.gjc/agent`. `PI_CODING_AGENT_DIR` is not
+    /// added here: `piSessionRoots` already scans it, so counting it again would double the same
+    /// files when GJC runs on that legacy alias.
+    static func computeGjcSessionRoots(
+        agentDirValue: String? = UsageEnvironment.value("GJC_CODING_AGENT_DIR"),
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> [URL] {
+        var roots = [home.appendingPathComponent(defaultGjcSessionsPath)]
+        if let agentDirValue, !agentDirValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            roots.append(URL(fileURLWithPath: NSString(string: agentDirValue).expandingTildeInPath)
+                .appendingPathComponent("sessions"))
+        }
+        return normalizedRoots(roots)
+    }
+
+    /// Parses a GJC session file. nil = unreadable (not cached, retried next refresh).
+    ///
+    /// GJC is an oh-my-pi fork and writes the same pi-format session JSONL (header
+    /// `{"type":"session","version":5}`, then `type:"message"` entries whose assistant
+    /// `message.usage` has `input`/`output`/`cacheRead`/`cacheWrite`/`totalTokens`/`cost`), so the
+    /// line mapping is shared with omp. Differences from omp, from the GJC writer:
+    /// - Entry identity is the entry id + the assistant message's millisecond timestamp, not the
+    ///   file name. `/fork` and branch successors copy the source entries (same id, same message)
+    ///   into a new `<ts>_<uuid>.jsonl`, so a file-scoped id would count a fork twice.
+    /// - Subagent transcripts live in `<session>/<n>-<Name>.jsonl` beside the parent and their
+    ///   usage is not folded into the parent, so the recursive scan includes them. The fallback
+    ///   file key keeps the parent folder so `0-Review.jsonl` under two sessions cannot collide.
+    /// - `usage.cttl` is a breakdown of `cacheWrite`, not an extra bucket, and is not added.
+    /// - Dot-prefixed `.jsonl` files are in-flight staging copies; `jsonlFiles` skips hidden files.
+    static func parseGjcFile(_ url: URL, fmt: DateFormatter) -> [Entry]? {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let file = gjcEntryFileKey(url)
+        var out: [Entry] = []
+        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            guard line.contains("\"usage\"") else { continue }
+            autoreleasepool {
+                if let e = parseGjcLine(String(line), file: file, fmt: fmt) { out.append(e) }
+            }
+        }
+        return dedupKeepMax(out)
+    }
+
+    static func gjcEntries(modifiedSince: Date, roots: [URL] = gjcSessionRoots) -> [Entry] {
+        let fmt = localDayFormatter()
+        var all: [Entry] = []
+        for root in normalizedRoots(roots) {
+            for file in jsonlFiles(in: root, modifiedSince: modifiedSince) {
+                all.append(contentsOf: parseGjcFile(file, fmt: fmt) ?? [])
+            }
+        }
+        return dedupKeepMax(all)
+    }
+
+    /// Last two path components, so two `0-Review.jsonl` subagent files under different sessions
+    /// do not collide when an entry has to fall back to a file-scoped id.
+    private static func gjcEntryFileKey(_ url: URL) -> String {
+        let parent = url.deletingLastPathComponent().lastPathComponent
+        guard !parent.isEmpty, parent != "/" else { return url.lastPathComponent }
+        return parent + "/" + url.lastPathComponent
+    }
+
+    private static func parseGjcLine(_ line: String, file: String, fmt: DateFormatter) -> Entry? {
+        parsePiFormatUsageLine(line, defaultModel: "gjc", fmt: fmt) { envelope, message in
+            let entryID = envelope["id"] as? String
+            if let entryID, !entryID.isEmpty,
+               let stamp = message.flatMap({ doubleOrNil($0["timestamp"]) }), stamp > 0, stamp < 1e15 {
+                // Survives a fork copy into another file; 8-hex id alone is only session-unique.
+                return "gjc|" + entryID + "|" + String(Int64(stamp))
+            }
+            return "gjc|" + file + "|" + (entryID ?? UUID().uuidString)
+        }
     }
 
     // MARK: omo (senpi)
@@ -2014,7 +2118,7 @@ enum LocalUsageReader {
 
     /// 특정 로컬 날짜의 합계 → DailyUsage. 해당 날짜 데이터 없으면 nil.
     /// `includeModels` 를 켠 프로바이더만 per-model 내역을 채운다 — 끄면 `models` 는 nil 이라
-    /// 팝오버의 per-model 행이 그 프로바이더에서는 뜨지 않는다(현재는 Pi·omp·omo 가 opt-in).
+    /// 팝오버의 per-model 행이 그 프로바이더에서는 뜨지 않는다(현재는 Pi·omp·omo·GJC 등이 opt-in).
     static func daily(entries: [Entry], localDay: String, includeModels: Bool = false) -> DailyUsage? {
         var b = Bucket()
         var models: [String: Int]? = includeModels ? [:] : nil

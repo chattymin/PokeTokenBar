@@ -115,6 +115,9 @@ enum CustomScanRoots {
         case "kimi_code":
             return CustomScanRoots.union(
                 defaults: LocalUsageReader.computeKimiSessionRoots(), extraRaw: nil)
+        case "gjc":
+            return CustomScanRoots.union(
+                defaults: LocalUsageReader.computeGjcSessionRoots(), extraRaw: nil)
         default:
             return []
         }
