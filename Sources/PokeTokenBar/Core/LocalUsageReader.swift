@@ -1735,12 +1735,31 @@ enum LocalUsageReader {
     }
 
     private static func parseOmpLine(_ line: String, file: String, fmt: DateFormatter) -> Entry? {
+        parsePiFormatUsageLine(line, defaultModel: "omp", fmt: fmt) { envelope, _ in
+            // Message ids are 8-hex, unique only within a session → scope by file name.
+            "omp|" + file + "|" + ((envelope["id"] as? String) ?? UUID().uuidString)
+        }
+    }
+
+    /// One pi-format (oh-my-pi lineage) session line → Entry. Shared by omp and GJC, whose writers
+    /// persist the same envelope and `Usage` shape; only the entry identity differs, so the caller
+    /// supplies it from the envelope and (for `message` lines) the message object.
+    ///
+    /// Counted: `type:"message"` + `role:"assistant"` `message.usage` (aborted/error skipped) and
+    /// `compaction`/`branch_summary` envelope `usage`. `input` is already non-cached input and
+    /// `output` already includes reasoning, so the four buckets are summed as-is. The recorded
+    /// `usage.cost.total` is a model price-table estimate; an explicit zero is preserved.
+    private static func parsePiFormatUsageLine(
+        _ line: String, defaultModel: String, fmt: DateFormatter,
+        entryID: (_ envelope: [String: Any], _ message: [String: Any]?) -> String
+    ) -> Entry? {
         guard let data = line.data(using: .utf8),
               let envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = envelope["type"] as? String else { return nil }
         let usage: [String: Any]
         let date: Date?
-        var model = "omp"
+        var messageObject: [String: Any]?
+        var model = defaultModel
         switch type {
         case "message":
             guard let message = envelope["message"] as? [String: Any],
@@ -1749,8 +1768,9 @@ enum LocalUsageReader {
                   message["stopReason"] as? String != "error",
                   let messageUsage = message["usage"] as? [String: Any] else { return nil }
             usage = messageUsage
-            model = (message["model"] as? String) ?? "omp"
+            model = (message["model"] as? String) ?? defaultModel
             date = piMessageDate(message, envelope: envelope)
+            messageObject = message
         case "compaction", "branch_summary":
             usage = envelope["usage"] as? [String: Any] ?? [:]
             date = piEnvelopeDate(envelope)
@@ -1758,9 +1778,8 @@ enum LocalUsageReader {
             return nil
         }
         guard let date, !usage.isEmpty else { return nil }
-        // Message ids are 8-hex, unique only within a session → scope by file name.
-        let id = "omp|" + file + "|" + ((envelope["id"] as? String) ?? UUID().uuidString)
-        // OMP records its own model-price estimate. Preserve an explicit zero as well as positives.
+        let id = entryID(envelope, messageObject)
+        // The writer records its own model-price estimate. Preserve an explicit zero as well as positives.
         let cost = (usage["cost"] as? [String: Any]).flatMap { doubleOrNil($0["total"]) }
             .flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
 
