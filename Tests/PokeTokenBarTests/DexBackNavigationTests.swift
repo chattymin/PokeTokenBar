@@ -39,12 +39,16 @@ final class DexBackNavigationTests: XCTestCase {
     }
 
     private func host(_ store: CompanionStore, _ navigation: PopoverNavigation) -> NSView {
+        // The popover's own margin: without it Back sits on the capture's top edge, where Vision
+        // reads it or not depending on unrelated pixels elsewhere in the page.
+        let size = CGSize(width: PopoverMetrics.width, height: 520 + PopoverMetrics.padding * 2)
         let host = NSHostingView(rootView: CollectionView(store: store, navigation: navigation)
             .frame(width: PopoverMetrics.contentWidth, height: 520)
+            .padding(PopoverMetrics.padding)
             .background(Color.white)
             .environment(\.colorScheme, .light))
-        host.frame = NSRect(x: 0, y: 0, width: PopoverMetrics.contentWidth, height: 520)
-        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: PopoverMetrics.contentWidth, height: 520),
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: NSRect(origin: CGPoint(x: -10000, y: -10000), size: size),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .aqua)

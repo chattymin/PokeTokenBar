@@ -409,6 +409,17 @@ struct L {
         t("대표로 설정", "Set as representative", "代表ポケモンに設定", "Establecer como representante", "Définir comme représentatif", "Definir como representante", "Als repräsentativ festlegen", "Сделать основным")
     }
     var representativeBadge: String { t("대표", "Representative", "代表", "Representante", "Représentatif", "Representante", "Repräsentativ", "Основной") }
+    // MARK: 바탕화면 전시
+    var showcaseAdd: String {
+        t("바탕화면에 전시", "Show on desktop", "デスクトップに飾る", "Exhibir en el escritorio", "Exposer sur le bureau", "Exibir na área de trabalho", "Auf dem Schreibtisch zeigen", "Показать на рабочем столе")
+    }
+    var showcaseRemove: String {
+        t("전시에서 내리기", "Remove from desktop", "デスクトップから下げる", "Quitar del escritorio", "Retirer du bureau", "Remover da área de trabalho", "Vom Schreibtisch nehmen", "Убрать с рабочего стола")
+    }
+    func showcaseFull(_ limit: Int) -> String {
+        t("전시는 최대 \(limit)마리까지예요", "Up to \(limit) Pokémon can be on display", "飾れるのは\(limit)匹までです", "Puedes exhibir hasta \(limit) Pokémon", "Vous pouvez exposer jusqu'à \(limit) Pokémon", "Você pode exibir até \(limit) Pokémon", "Bis zu \(limit) Pokémon können ausgestellt werden", "Можно показать не больше \(limit) покемонов")
+    }
+    var showcaseBadge: String { t("전시 중", "On display", "展示中", "En exhibición", "Exposé", "Em exibição", "Ausgestellt", "На витрине") }
     // MARK: 난이도
     var difficultySectionTitle: String { t("난이도", "Difficulty", "難易度", "Dificultad", "Difficulté", "Dificuldade", "Schwierigkeit", "Сложность") }
     var difficultyGrowthLabel: String { t("성장", "Growth", "成長", "Crecimiento", "Croissance", "Crescimento", "Wachstum", "Рост") }

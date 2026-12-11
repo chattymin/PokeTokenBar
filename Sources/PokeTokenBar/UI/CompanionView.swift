@@ -1326,6 +1326,39 @@ struct CollectionView: View {
     }
 }
 
+/// Puts the selected species on the desktop showcase, or takes it down. Icon-only like
+/// `RepresentativeFooterButton`; when the showcase is full the tooltip says why it is disabled.
+/// With `shiny` (the detail page's appearance) it shows that colour; a pet shown in the other colour
+/// offers "Show on desktop" and switches in place, which needs no free slot.
+@MainActor
+struct ShowcaseFooterButton: View {
+    let store: CompanionStore
+    let species: CompanionStore.DexSpecies
+    var shiny: Bool? = nil
+
+    var body: some View {
+        let onDesktop = store.isShowcased(species)
+        let showcased = shiny.map { store.isShowcased(species, shiny: $0) } ?? onDesktop
+        let blocked = !onDesktop && store.isShowcaseFull
+        let title = showcased ? store.l.showcaseRemove : store.l.showcaseAdd
+        let help = blocked ? store.l.showcaseFull(store.showcaseLimit) : title
+        Button {
+            _ = store.toggleShowcase(speciesID: species.id, form: species.form, shiny: shiny)
+        } label: {
+            Label(title, systemImage: showcased ? "photo.fill.on.rectangle.fill" : "photo.on.rectangle")
+        }
+        .labelStyle(.iconOnly)
+        .help(help)
+        .accessibilityLabel(title)
+        .accessibilityHint(blocked ? help : "")
+        .buttonStyle(.bordered)
+        .tint(showcased ? Color.accentColor : nil)
+        .controlSize(.mini)
+        .fixedSize()
+        .disabled(blocked)
+    }
+}
+
 /// 도감 하단의 대표 설정 액션. 문구는 툴팁·접근성에 유지하되 시각적으로는 아이콘만 써서,
 /// 긴 en/es 문구가 선택한 종의 이름·희귀도를 밀어내지 않게 한다.
 @MainActor
@@ -1688,6 +1721,7 @@ private struct DexGridView: View {
                                                isRepresentative: isRepresentative) {
                         _ = store.setRepresentativeSpeciesID(isRepresentative ? nil : sel.id)
                     }
+                    ShowcaseFooterButton(store: store, species: sel)
                 }
             }
             Spacer(minLength: 4)
@@ -1897,10 +1931,14 @@ struct PokemonDetailView: View {
                 if displayedShiny { Text("✨ \(store.l.dexShinyLabel)").font(.callout) }
                 if let individual, store.isActiveDexEntry(individual) { Text(store.l.dexRaising).font(.callout).foregroundStyle(Color.accentColor) }
                 let isRepresentative = store.isRepresentative(species)
-                RepresentativeFooterButton(localization: store.l,
-                                           isRepresentative: isRepresentative) {
-                    _ = store.setRepresentativeSpeciesID(isRepresentative ? nil : species.id,
-                                                         form: species.form)
+                // One row: a second row would grow the header and push the page below its fixed height.
+                HStack(spacing: 6) {
+                    RepresentativeFooterButton(localization: store.l,
+                                               isRepresentative: isRepresentative) {
+                        _ = store.setRepresentativeSpeciesID(isRepresentative ? nil : species.id,
+                                                             form: species.form)
+                    }
+                    ShowcaseFooterButton(store: store, species: species, shiny: displayedShiny)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -2161,6 +2199,14 @@ private struct DexSpeciesCell: View {
                                            : store.l.representativeSet,
                           systemImage: isRepresentative ? "arrow.triangle.2.circlepath" : "star")
                 }
+                let showcased = store.isShowcased(species)
+                Button {
+                    _ = store.toggleShowcase(speciesID: species.id)
+                } label: {
+                    Label(showcased ? store.l.showcaseRemove : store.l.showcaseAdd,
+                          systemImage: showcased ? "photo.fill.on.rectangle.fill" : "photo.on.rectangle")
+                }
+                .disabled(!showcased && store.isShowcaseFull)
             }
         }
     }
@@ -2202,6 +2248,7 @@ private struct DexSpeciesCell: View {
         if species.isShiny { parts.append(store.l.dexShinyLabel) }
         if species.isRaising { parts.append(store.l.dexRaising) }
         if isRepresentative { parts.append(store.l.representativeBadge) }
+        if store.isShowcased(species) { parts.append(store.l.showcaseBadge) }
         return parts.joined(separator: " · ")
     }
 }

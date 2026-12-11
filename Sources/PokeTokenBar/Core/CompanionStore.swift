@@ -18,6 +18,9 @@ final class CompanionStore {
     var facesBack: Bool { state.active != nil && (alwaysFacesBack || displayState == .sulk) }
     private(set) var currentLine: EvoLine?
     private(set) var representativeSubject = RepresentativeSubject(speciesID: nil, isShiny: false)
+    /// What the desktop showcase draws, in panel order. Cached like `representativeSubject` so the
+    /// always-on panels never fold the whole Pokédex to render.
+    private(set) var showcaseSubjects: [ShowcaseSubject] = []
     private(set) var isHatching = false
     private var isRevealingDitto = false   // 메타몽 리빌 비동기 중복 방지(isHatching 자매)
     private(set) var justEvolvedTo: String?     // 이름(연출/문구)
@@ -103,6 +106,7 @@ final class CompanionStore {
         migratePokemonProfilesIfNeeded()
         seedDexCompletionsIfNeeded()
         refreshRepresentativeSubject()
+        refreshShowcaseSubjects()
         refreshSnapshots()
         if state.active != nil { displayState = .idle }
     }
@@ -245,6 +249,83 @@ final class CompanionStore {
         guard let selected = representativeSpeciesID else { return nil }
         let candidates = PokemonForm.hasForms(speciesID: selected) ? formSpecies(speciesID: selected) : dexSpecies
         return candidates.first { isRepresentative($0) }
+    }
+
+    // MARK: Desktop showcase
+
+    /// One showcase pet: the species, its form and whether it is drawn shiny.
+    struct ShowcaseSubject: Equatable, Sendable {
+        let entry: ShowcaseEntry
+        let isShiny: Bool
+        var key: String { entry.key }
+        var speciesID: Int { entry.speciesID }
+        var form: PokemonForm? { entry.form }
+    }
+
+    var showcaseLimit: Int { CompanionState.showcaseLimit }
+    var isShowcaseFull: Bool { state.showcase.count >= CompanionState.showcaseLimit }
+
+    private func refreshShowcaseSubjects() {
+        let next = state.showcase.map { entry in
+            let ownsShiny = state.ownsShinySpecies(entry.speciesID, form: entry.form)
+            // A normal pick still draws shiny when only shiny is owned.
+            let isShiny = ownsShiny && (entry.shiny ?? true || !state.ownsNormalSpecies(entry.speciesID, form: entry.form))
+            return ShowcaseSubject(entry: entry, isShiny: isShiny)
+        }
+        if showcaseSubjects != next { showcaseSubjects = next }
+    }
+
+    /// Same matching as `isRepresentative`: the aggregated Pokédex cell (no form) matches any showcased form.
+    func isShowcased(_ species: DexSpecies) -> Bool {
+        state.showcase.contains { $0.speciesID == species.id && (species.form == nil || $0.form == species.form) }
+    }
+
+    /// Whether this species is shown in the given colour, as drawn (after the ownership fallback).
+    func isShowcased(_ species: DexSpecies, shiny: Bool) -> Bool {
+        showcaseSubjects.contains {
+            $0.speciesID == species.id && (species.form == nil || $0.form == species.form) && $0.isShiny == shiny
+        }
+    }
+
+    /// Adds an owned species to the showcase, or removes it when it is already shown.
+    /// With `shiny` (the detail page's colour), a pet already shown in the other colour switches in
+    /// place instead, which needs no free slot. Returns false, changing nothing, for a species that is
+    /// not owned or when the showcase is full.
+    @discardableResult
+    func toggleShowcase(speciesID: Int, form: PokemonForm? = nil, shiny: Bool? = nil) -> Bool {
+        let resolved = PokemonForm.resolved(speciesID: speciesID, form: form)
+        if let index = state.showcase.firstIndex(where: {
+            $0.speciesID == speciesID && (form == nil || $0.form == resolved)
+        }) {
+            let drawnShiny = showcaseSubjects.first { $0.entry == state.showcase[index] }?.isShiny
+            if let shiny, drawnShiny != shiny {
+                state.showcase[index].shiny = shiny
+            } else {
+                state.showcase.remove(at: index)
+            }
+            save()
+            return true
+        }
+        guard !isShowcaseFull, state.ownsSpecies(speciesID, form: resolved) else { return false }
+        state.showcase.append(ShowcaseEntry(speciesID: speciesID, form: resolved, shiny: shiny))
+        save()
+        return true
+    }
+
+    /// Context-menu removal from a showcase panel, which knows only its key.
+    func removeFromShowcase(key: String) {
+        guard let index = state.showcase.firstIndex(where: { $0.key == key }) else { return }
+        state.showcase.remove(at: index)
+        save()
+    }
+
+    /// Display name for a showcase panel's tooltip, read from stored chain names rather than the whole Pokédex model.
+    func showcaseName(_ subject: ShowcaseSubject) -> String {
+        let id = subject.speciesID
+        let byLang = state.dex.lazy.compactMap { $0.names?[id] }.first
+            ?? (state.active?.pathIDs.contains(id) == true ? currentLine?.names[id] : nil)
+        let name = byLang.flatMap { state.language.resolveName($0) } ?? "#\(id)"
+        return formDisplayName(name, speciesID: id, form: subject.form)
     }
 
     // 알 인큐베이션 (active 없을 때)
@@ -2305,6 +2386,7 @@ final class CompanionStore {
     }
     private func save() {
         refreshRepresentativeSubject()
+        refreshShowcaseSubjects()
         checkDexCompletions()   // 보유 성장분이 영속되는 매 지점에서 세대 완성 알림을 한 번만 띄운다
         guard let data = try? JSONEncoder().encode(state) else { return }
         try? data.write(to: fileURL, options: .atomic)   // 부분 쓰기 손상 방지(펫 상태)
