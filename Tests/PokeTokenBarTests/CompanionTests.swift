@@ -616,11 +616,15 @@ final class CompanionStoreTests: XCTestCase {
 
     // MARK: Desktop showcase
 
-    private func showcaseStore(dexChains: [[Int]], shinyBases: Set<Int> = [], extraJSON: String = "") throws
-        -> (CompanionStore, URL) {
+    /// `shinyChains` adds shiny individuals next to `dexChains`, so a species can be owned in both colours.
+    private func showcaseStore(dexChains: [[Int]], shinyBases: Set<Int> = [], shinyChains: [[Int]] = [],
+                               extraJSON: String = "") throws -> (CompanionStore, URL) {
         let dex = dexChains.map {
             DexEntry(baseID: $0[0], finalID: $0[$0.count - 1], chainOrder: $0, rarity: .common,
                      caughtAt: fixedNow, isShiny: shinyBases.contains($0[0]))
+        } + shinyChains.map {
+            DexEntry(baseID: $0[0], finalID: $0[$0.count - 1], chainOrder: $0, rarity: .common,
+                     caughtAt: fixedNow, isShiny: true)
         }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("poke-\(UUID().uuidString).json")
         let dexJSON = String(decoding: try JSONEncoder().encode(dex), as: UTF8.self)
@@ -651,6 +655,47 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertTrue(s.toggleShowcase(speciesID: 2))
         XCTAssertTrue(s.showcaseSubjects.isEmpty)
         XCTAssertEqual(s.representativeSpeciesID, 2)
+    }
+
+    /// Owning both colours, the picked appearance is drawn; picking the other one switches the pet
+    /// in place (no new slot, so it works while full), and picking the shown one takes it down.
+    func testShowcaseDrawsThePickedColourAndSwitchesInPlace() throws {
+        let (s, url) = try showcaseStore(dexChains: [[1]], shinyChains: [[1]])
+        let species = try XCTUnwrap(s.dexSpecies.first { $0.id == 1 })
+        XCTAssertTrue(s.toggleShowcase(speciesID: 1, shiny: false))
+        XCTAssertEqual(s.showcaseSubjects.map(\.isShiny), [false])
+        XCTAssertTrue(s.isShowcased(species, shiny: false))
+        XCTAssertFalse(s.isShowcased(species, shiny: true))
+
+        XCTAssertTrue(s.toggleShowcase(speciesID: 1, shiny: true))
+        XCTAssertEqual(s.showcaseSubjects.map(\.isShiny), [true], "switched, not added")
+        let reloaded = CompanionStore(provider: StubProvider(value: linear3), clock: { fixedNow },
+                                      fileURL: url, rng: SeededRNG(seed: 7))
+        XCTAssertEqual(reloaded.showcaseSubjects.map(\.isShiny), [true], "the pick is saved")
+
+        XCTAssertTrue(s.toggleShowcase(speciesID: 1, shiny: true))
+        XCTAssertTrue(s.showcaseSubjects.isEmpty)
+    }
+
+    /// A picked colour the user does not own falls back to the one they do, and the cell-level
+    /// toggle (no pick) keeps the old rule: shiny when any shiny is owned.
+    func testShowcaseColourFallsBackToOwnership() throws {
+        let (s, _) = try showcaseStore(dexChains: [[1]], shinyBases: [20], shinyChains: [[20], [30]])
+        XCTAssertTrue(s.toggleShowcase(speciesID: 1, shiny: true))
+        XCTAssertTrue(s.toggleShowcase(speciesID: 20, shiny: false))
+        XCTAssertTrue(s.toggleShowcase(speciesID: 30))
+        XCTAssertEqual(s.showcaseSubjects.map(\.isShiny), [false, true, true])
+    }
+
+    /// Switching colour needs no free slot: a full showcase still lets a shown pet change appearance.
+    func testShowcaseSwitchesColourWhileFull() throws {
+        let chains = (0..<CompanionState.showcaseLimit).map { [100 + $0] }
+        let (s, _) = try showcaseStore(dexChains: chains, shinyChains: [[100]])
+        for chain in chains { XCTAssertTrue(s.toggleShowcase(speciesID: chain[0], shiny: false)) }
+        XCTAssertTrue(s.isShowcaseFull)
+        XCTAssertTrue(s.toggleShowcase(speciesID: 100, shiny: true))
+        XCTAssertEqual(s.showcaseSubjects.first?.isShiny, true)
+        XCTAssertEqual(s.showcaseSubjects.count, CompanionState.showcaseLimit)
     }
 
     /// Unowned species are refused, and a full showcase refuses one more without dropping anything.

@@ -266,8 +266,11 @@ final class CompanionStore {
     var isShowcaseFull: Bool { state.showcase.count >= CompanionState.showcaseLimit }
 
     private func refreshShowcaseSubjects() {
-        let next = state.showcase.map {
-            ShowcaseSubject(entry: $0, isShiny: state.ownsShinySpecies($0.speciesID, form: $0.form))
+        let next = state.showcase.map { entry in
+            let ownsShiny = state.ownsShinySpecies(entry.speciesID, form: entry.form)
+            // A normal pick still draws shiny when only shiny is owned.
+            let isShiny = ownsShiny && (entry.shiny ?? true || !state.ownsNormalSpecies(entry.speciesID, form: entry.form))
+            return ShowcaseSubject(entry: entry, isShiny: isShiny)
         }
         if showcaseSubjects != next { showcaseSubjects = next }
     }
@@ -277,20 +280,34 @@ final class CompanionStore {
         state.showcase.contains { $0.speciesID == species.id && (species.form == nil || $0.form == species.form) }
     }
 
+    /// Whether this species is shown in the given colour, as drawn (after the ownership fallback).
+    func isShowcased(_ species: DexSpecies, shiny: Bool) -> Bool {
+        showcaseSubjects.contains {
+            $0.speciesID == species.id && (species.form == nil || $0.form == species.form) && $0.isShiny == shiny
+        }
+    }
+
     /// Adds an owned species to the showcase, or removes it when it is already shown.
-    /// Returns false, changing nothing, for a species that is not owned or when the showcase is full.
+    /// With `shiny` (the detail page's colour), a pet already shown in the other colour switches in
+    /// place instead, which needs no free slot. Returns false, changing nothing, for a species that is
+    /// not owned or when the showcase is full.
     @discardableResult
-    func toggleShowcase(speciesID: Int, form: PokemonForm? = nil) -> Bool {
+    func toggleShowcase(speciesID: Int, form: PokemonForm? = nil, shiny: Bool? = nil) -> Bool {
         let resolved = PokemonForm.resolved(speciesID: speciesID, form: form)
         if let index = state.showcase.firstIndex(where: {
             $0.speciesID == speciesID && (form == nil || $0.form == resolved)
         }) {
-            state.showcase.remove(at: index)
+            let drawnShiny = showcaseSubjects.first { $0.entry == state.showcase[index] }?.isShiny
+            if let shiny, drawnShiny != shiny {
+                state.showcase[index].shiny = shiny
+            } else {
+                state.showcase.remove(at: index)
+            }
             save()
             return true
         }
         guard !isShowcaseFull, state.ownsSpecies(speciesID, form: resolved) else { return false }
-        state.showcase.append(ShowcaseEntry(speciesID: speciesID, form: resolved))
+        state.showcase.append(ShowcaseEntry(speciesID: speciesID, form: resolved, shiny: shiny))
         save()
         return true
     }

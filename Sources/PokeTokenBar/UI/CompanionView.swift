@@ -1328,18 +1328,22 @@ struct CollectionView: View {
 
 /// Puts the selected species on the desktop showcase, or takes it down. Icon-only like
 /// `RepresentativeFooterButton`; when the showcase is full the tooltip says why it is disabled.
+/// With `shiny` (the detail page's appearance) it shows that colour; a pet shown in the other colour
+/// offers "Show on desktop" and switches in place, which needs no free slot.
 @MainActor
 struct ShowcaseFooterButton: View {
     let store: CompanionStore
     let species: CompanionStore.DexSpecies
+    var shiny: Bool? = nil
 
     var body: some View {
-        let showcased = store.isShowcased(species)
-        let blocked = !showcased && store.isShowcaseFull
+        let onDesktop = store.isShowcased(species)
+        let showcased = shiny.map { store.isShowcased(species, shiny: $0) } ?? onDesktop
+        let blocked = !onDesktop && store.isShowcaseFull
         let title = showcased ? store.l.showcaseRemove : store.l.showcaseAdd
         let help = blocked ? store.l.showcaseFull(store.showcaseLimit) : title
         Button {
-            _ = store.toggleShowcase(speciesID: species.id, form: species.form)
+            _ = store.toggleShowcase(speciesID: species.id, form: species.form, shiny: shiny)
         } label: {
             Label(title, systemImage: showcased ? "photo.fill.on.rectangle.fill" : "photo.on.rectangle")
         }
@@ -1934,7 +1938,7 @@ struct PokemonDetailView: View {
                         _ = store.setRepresentativeSpeciesID(isRepresentative ? nil : species.id,
                                                              form: species.form)
                     }
-                    ShowcaseFooterButton(store: store, species: species)
+                    ShowcaseFooterButton(store: store, species: species, shiny: displayedShiny)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

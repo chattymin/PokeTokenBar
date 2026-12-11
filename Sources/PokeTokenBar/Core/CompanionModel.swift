@@ -796,6 +796,19 @@ struct CompanionState: Codable, Sendable {
 
     /// 보유한 특정 종의 이로치 여부. 졸업 기록과 현재 도달 단계만 훑으며 이름·정렬·희귀도 등
     /// 도감 표시 모델은 계산하지 않는다. 위장 중인 메타몽의 이로치는 리빌 전까지 숨긴다.
+    /// Whether a non-shiny individual of this species (and form) is owned, mirroring `ownsShinySpecies`.
+    func ownsNormalSpecies(_ speciesID: Int, form: PokemonForm? = nil) -> Bool {
+        let form = PokemonForm.resolved(speciesID: speciesID, form: form)
+        if dex.contains(where: {
+            !$0.isShiny && $0.chainOrder.contains(speciesID)
+                && PokemonForm.resolved(speciesID: speciesID, form: $0.form) == form
+        }) { return true }
+        guard let active,
+              active.pathIDs.prefix(active.stageIndex + 1).contains(speciesID),
+              PokemonForm.resolved(speciesID: speciesID, form: active.form) == form else { return false }
+        return !active.displaysShiny
+    }
+
     func ownsShinySpecies(_ speciesID: Int, form: PokemonForm? = nil) -> Bool {
         let form = PokemonForm.resolved(speciesID: speciesID, form: form)
         if dex.contains(where: {
@@ -832,14 +845,16 @@ struct CompanionState: Codable, Sendable {
 
     /// Keep only owned, distinct species with a resolved form, up to `showcaseLimit`, in their original order.
     mutating func reconcileShowcase() {
-        var seen = Set<ShowcaseEntry>()
+        var seen = Set<String>()
         var kept: [ShowcaseEntry] = []
         for entry in showcase {
             let resolved = ShowcaseEntry(speciesID: entry.speciesID,
-                                         form: PokemonForm.resolved(speciesID: entry.speciesID, form: entry.form))
+                                         form: PokemonForm.resolved(speciesID: entry.speciesID, form: entry.form),
+                                         shiny: entry.shiny)
+            // One pet per species and form, whatever colour each copy asked for.
             guard kept.count < Self.showcaseLimit,
                   ownsSpecies(resolved.speciesID, form: resolved.form),
-                  seen.insert(resolved).inserted else { continue }
+                  seen.insert(resolved.key).inserted else { continue }
             kept.append(resolved)
         }
         if kept != showcase { showcase = kept }
@@ -847,10 +862,14 @@ struct CompanionState: Codable, Sendable {
 }
 
 /// One owned species shown on the desktop showcase. Like the representative pin it names a species
-/// (and form), not an individual; the shiny colour follows ownership, as it does for the representative.
+/// (and form), not an individual.
 struct ShowcaseEntry: Codable, Hashable, Sendable {
     var speciesID: Int
     var form: PokemonForm? = nil
+    /// The colour picked on the detail page. Nil (added from a Pokédex cell, or saved before this
+    /// existed) follows ownership like the representative: shiny when any shiny is owned. A picked
+    /// colour the user does not own falls back to the one they do.
+    var shiny: Bool? = nil
 
     /// Stable per species and form: the panel's saved position is keyed by it.
     var key: String {
