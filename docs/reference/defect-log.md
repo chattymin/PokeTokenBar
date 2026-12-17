@@ -368,6 +368,22 @@ read_when:
   비활성화된 상태에서도 토큰 파일 기반 무프롬프트 자동 갱신을 보장한다.
   가드: `testDefaultTokenFileURLsIncludeCLIAndIDEPaths`·`testHasTokenFileReflectsDiskPresence`·`testRegisteredNamesCoverEveryProviderOverride`.
 
+- **When the official client shows missing data, check its actual endpoint before assuming a decode bug.**
+  The Antigravity popover showed only Claude & GPT, while `agy usage --json` showed Gemini too.
+  Both cloudcode-pa quota endpoints returned a valid, visible Claude-only summary for this account;
+  project ID and User-Agent changes did not help. Fixtures all contained both groups, so decoding
+  and `hasVisibleLimit` made the partial response look healthy. With AICode routing enabled, agy
+  uses GET `https://aicode.googleapis.com/v1alpha/remote:getUserQuotaSummary`, whose nested
+  `summary.response` matches both groups; POST returns 404. `fetchQuotaStatus` is a different pool,
+  with different Gemini models and values. Unless `CLOUD_CODE_URL` is set (then the override chain
+  runs unchanged), `fetchStatus` now accepts the AICode response only on 200, successful decode and
+  a visible limit; other outcomes fall back to the existing cloudcode-pa chain, preserving refresh,
+  403 retry and 429 handling, while cancellation propagates. No other provider calls these summary
+  APIs. Guards: `testAICodeReturnsBothGroupsWithoutCloudCode`,
+  `testAICodeFailuresFallBackToCloudCode`, `testInvalidOrEmptyAICodeSummaryFallsBackToCloudCode`,
+  `testCloudCodeOverrideSkipsAICode`, `testCancelledFetchSkipsQuotaRequests`,
+  `testCancellationDuringAICodeGETSkipsCloudCode`.
+
 - **append-only SQLite watermark 루프를 프로바이더마다 복사하지 마라.** Cursor 와 Copilot 이
   같은 `didReset` / `highWater == 0` 규칙을 두 벌로 들고 있으면 한쪽만 고친 수정이 다른 쪽에 남는다
   (#157). 루프는 `scanIncrementalStores` 한 곳, 포맷만 콜백. 회귀는 공유 헬퍼 테스트 **그리고**
