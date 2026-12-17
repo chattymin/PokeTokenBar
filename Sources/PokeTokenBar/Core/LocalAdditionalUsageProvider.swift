@@ -31,14 +31,16 @@ struct LocalOpenCodeProvider: UsageProvider {
 struct LocalHermesProvider: UsageProvider {
     let id = "hermes"
     let displayName = "Hermes Agent"
+    /// Injected by tests (`LocalAdditionalUsageCache(hermesRootsOverride:clock:)`); production uses the shared cache.
+    var cache: LocalAdditionalUsageCache = .shared
 
     func fetchDaily() async throws -> DailyUsage? {
-        let entries = await LocalAdditionalUsageCache.shared.entries(for: .hermes)
+        let entries = await cache.entries(for: .hermes)
         return LocalUsageReader.daily(entries: entries, localDay: LocalUsageReader.todayKey())
     }
 
     func fetchEnrichment() async -> ProviderEnrichment {
-        let entries = await LocalAdditionalUsageCache.shared.entries(for: .hermes)
+        let entries = await cache.entries(for: .hermes)
         return .local(entries: entries)
     }
 }
@@ -150,20 +152,23 @@ struct LocalAsideProvider: UsageProvider {
 actor LocalAdditionalUsageCache {
     static let shared = LocalAdditionalUsageCache()
 
-    /// Test seams: fixed Aside/Devin scan roots (production reads Settings inside the reader; the
-    /// other sources still read their own roots) and a clock so a test can step past the
-    /// 30 s entry without sleeping.
+    /// Test seams: fixed Aside/Devin/Hermes scan roots (production reads Settings inside the
+    /// reader; the other sources still read their own roots) and a clock so a test can step past
+    /// the 30 s entry without sleeping.
     private let asideRootsOverride: [URL]?
     private let devinRootsOverride: [URL]?
+    private let hermesRootsOverride: [URL]?
     private let clock: @Sendable () -> Date
 
     init(
         asideRootsOverride: [URL]? = nil,
         devinRootsOverride: [URL]? = nil,
+        hermesRootsOverride: [URL]? = nil,
         clock: @escaping @Sendable () -> Date = Date.init
     ) {
         self.asideRootsOverride = asideRootsOverride
         self.devinRootsOverride = devinRootsOverride
+        self.hermesRootsOverride = hermesRootsOverride
         self.clock = clock
     }
 
@@ -259,6 +264,7 @@ actor LocalAdditionalUsageCache {
         let knownKiro = previous?.kiroSignatures ?? [:]
         let asideRoots = asideRootsOverride
         let devinRoots = devinRootsOverride
+        let hermesRoots = hermesRootsOverride
         let task = Task.detached(priority: .utility) {
             () async -> ScanResult in
             switch source {
@@ -266,7 +272,10 @@ actor LocalAdditionalUsageCache {
                 let loaded = LocalAdditionalUsageReader.openCodeEntries(modifiedSince: since)
                 return ScanResult(entries: LocalUsageReader.dedupKeepMax(existing + loaded))
             case .hermes:
-                return ScanResult(entries: LocalAdditionalUsageReader.hermesEntries(modifiedSince: since))
+                // Replace, never keep-max merge: a day's apportioned share of a session shrinks
+                // when later days add messages, so a merge would keep the stale larger share.
+                return ScanResult(entries: LocalAdditionalUsageReader.hermesEntries(
+                    modifiedSince: since, roots: hermesRoots))
             case .kiro:
                 let loaded = LocalAdditionalUsageReader.kiroEntries(
                     modifiedSince: since, knownSignatures: knownKiro)
@@ -570,38 +579,215 @@ enum LocalAdditionalUsageReader {
 
     // MARK: Hermes database
 
+    /// One `sessions` row plus, when the session has assistant messages, one 15-minute slot of
+    /// them. A session without assistant messages arrives as a single row with `slot == nil`.
+    private struct HermesSessionSlot {
+        let sessionID: String
+        let model: String
+        let startedAt: Date
+        let input, output, cacheWrite, cacheRead: Int
+        let estimatedCost, actualCost: Double?
+        let slot: (calls: Int, firstAt: Date)?
+    }
+
+    /// Hermes stores token and cost totals per *session* (`sessions.*_tokens`, `*_cost_usd`); it
+    /// records no per-call usage (`messages.token_count` is rarely set). A long-running session
+    /// used to land entirely on its `started_at` day, so every later day showed zero.
+    ///
+    /// The session total is now apportioned to local days by that session's assistant-message
+    /// count per day — an *estimate*: calls late in a long context cost more tokens than early
+    /// ones, so busy recent days are usually under-counted and early days over-counted. Only the
+    /// split is estimated; the per-session sum stays exact (largest-remainder rounding). Sessions
+    /// without assistant messages, and stores without a `messages` table, keep the former single
+    /// `started_at` entry. Each day entry is dated at that day's first assistant message, so the
+    /// 5-hour block sees the share no later than when that day's work began.
+    ///
+    /// Compaction archives rows and re-inserts carried copies that keep the original `timestamp`,
+    /// so `COUNT(DISTINCT timestamp)` counts each logical message once across generations.
+    ///
+    /// Session pick: started, ended or last active in the window, or with an assistant message in
+    /// it (`last_activity_at` can lag newer messages and is absent from older stores). The split
+    /// always uses the session's whole history, so days before the window keep their share and the
+    /// caller drops them, rather than piling a long session's history onto its first visible day.
+    ///
+    /// The ids (`hermes|<session>|<yyyy-MM-dd>`) are stable for a day, but a day's share shrinks as
+    /// later days add messages, so these entries must replace the previous scan, never be merged
+    /// with keep-max (`LocalAdditionalUsageCache` replaces `.hermes`).
     private static func hermesDatabaseEntries(
         _ database: URL,
         modifiedSince: Date
     ) -> [LocalUsageReader.Entry] {
-        let sql = """
-        SELECT id, model, billing_provider, started_at, message_count,
-               input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-               reasoning_tokens, estimated_cost_usd, actual_cost_usd
-        FROM sessions
-        WHERE model IS NOT NULL AND TRIM(model) != '' AND started_at >= ?1
-        """
-        return query(database, sql: sql, bindInt64: Int64(modifiedSince.timeIntervalSince1970)) { statement in
-            guard let id = columnText(statement, 0)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !id.isEmpty,
-                  let model = columnText(statement, 1)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !model.isEmpty,
-                  let date = dateValue(sqlite3_column_double(statement, 3)) else { return nil }
-            let estimatedCost = sqlite3_column_type(statement, 10) == SQLITE_NULL ? nil : sqlite3_column_double(statement, 10)
-            let actualCost = sqlite3_column_type(statement, 11) == SQLITE_NULL ? nil : sqlite3_column_double(statement, 11)
+        // `pragma_table_info` returns no rows for a missing table, so this separates an older
+        // schema from a failed read (nil) without depending on a prepare error.
+        guard let columns = query(database, sql: """
+            SELECT 'sessions.' || name FROM pragma_table_info('sessions')
+            UNION ALL SELECT 'messages.' || name FROM pragma_table_info('messages')
+            """, row: { columnText($0, 0) }) else { return [] }
+        let known = Set(columns)
+        let canSplit = ["messages.session_id", "messages.role", "messages.timestamp"]
+            .allSatisfy(known.contains)
+        let sql = hermesSessionSQL(
+            splitByMessages: canSplit,
+            hasLastActivity: known.contains("sessions.last_activity_at"),
+            hasEndedAt: known.contains("sessions.ended_at"))
+        guard let rows = query(
+            database, sql: sql, bindInt64: Int64(modifiedSince.timeIntervalSince1970),
+            row: parseHermesSessionSlot) else { return [] }
+
+        var order: [String] = []
+        var bySession: [String: [HermesSessionSlot]] = [:]
+        for row in rows {
+            if bySession[row.sessionID] == nil { order.append(row.sessionID) }
+            bySession[row.sessionID, default: []].append(row)
+        }
+        let dayFormatter = LocalUsageReader.localDayFormatter()
+        return order.flatMap { id in
+            hermesSessionEntries(bySession[id] ?? [], dayFormatter: dayFormatter)
+        }
+    }
+
+    private static func hermesSessionSQL(
+        splitByMessages: Bool,
+        hasLastActivity: Bool,
+        hasEndedAt: Bool
+    ) -> String {
+        let sessionColumns = """
+            s.id, s.model, s.started_at, s.input_tokens, s.output_tokens, s.cache_read_tokens,
+            s.cache_write_tokens, s.reasoning_tokens, s.estimated_cost_usd, s.actual_cost_usd
+            """
+        let named = "s.model IS NOT NULL AND TRIM(s.model) != ''"
+        guard splitByMessages else {
+            return "SELECT \(sessionColumns) FROM sessions s WHERE \(named) AND s.started_at >= ?1"
+        }
+        var recent = ["s.started_at >= ?1"]
+        if hasEndedAt { recent.append("s.ended_at >= ?1") }
+        if hasLastActivity { recent.append("s.last_activity_at >= ?1") }
+        // Uses Hermes' `messages(session_id, timestamp)` index when present.
+        recent.append("""
+            EXISTS (SELECT 1 FROM messages r
+                    WHERE r.session_id = s.id AND r.role = 'assistant' AND r.timestamp >= ?1)
+            """)
+        // Every UTC offset is a multiple of 15 minutes, so a 15-minute slot never straddles a
+        // local midnight; the Swift side maps each slot to the app's local-day key.
+        let seconds = "(CASE WHEN timestamp >= 100000000000 THEN timestamp / 1000.0 ELSE timestamp END)"
+        return """
+            WITH picked AS (
+                SELECT \(sessionColumns) FROM sessions s
+                WHERE \(named) AND (\(recent.joined(separator: " OR ")))
+            ), slots AS (
+                SELECT session_id, CAST(\(seconds) / 900 AS INTEGER) AS slot,
+                       COUNT(DISTINCT timestamp) AS calls, MIN(\(seconds)) AS first_at
+                FROM messages
+                WHERE role = 'assistant' AND session_id IN (SELECT id FROM picked)
+                GROUP BY session_id, slot
+            )
+            SELECT p.*, slots.calls, slots.first_at
+            FROM picked p LEFT JOIN slots ON slots.session_id = p.id
+            """
+    }
+
+    private static func parseHermesSessionSlot(_ statement: OpaquePointer) -> HermesSessionSlot? {
+        guard let id = columnText(statement, 0)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !id.isEmpty,
+              let model = columnText(statement, 1)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !model.isEmpty,
+              let startedAt = dateValue(sqlite3_column_double(statement, 2)) else { return nil }
+        func optionalDouble(_ index: Int32) -> Double? {
+            sqlite3_column_type(statement, index) == SQLITE_NULL ? nil : sqlite3_column_double(statement, index)
+        }
+        var slot: (calls: Int, firstAt: Date)?
+        if sqlite3_column_count(statement) > 10 {
+            let calls = columnInt(statement, 10)
+            if calls > 0, let firstAt = dateValue(sqlite3_column_double(statement, 11)) {
+                slot = (calls, firstAt)
+            }
+        }
+        return HermesSessionSlot(
+            sessionID: id, model: model, startedAt: startedAt,
+            input: columnInt(statement, 3),
+            output: columnInt(statement, 4) + columnInt(statement, 7),
+            cacheWrite: columnInt(statement, 6),
+            cacheRead: columnInt(statement, 5),
+            estimatedCost: optionalDouble(8), actualCost: optionalDouble(9),
+            slot: slot)
+    }
+
+    private static func hermesSessionEntries(
+        _ slots: [HermesSessionSlot],
+        dayFormatter: DateFormatter
+    ) -> [LocalUsageReader.Entry] {
+        guard let session = slots.first else { return [] }
+        let cost = session.actualCost ?? session.estimatedCost
+        func entry(id: String, date: Date, input: Int, output: Int, cacheWrite: Int, cacheRead: Int,
+                   cost: Double?) -> LocalUsageReader.Entry? {
             var entry = makeEntry(
-                id: "hermes|\(id)",
-                date: date,
-                model: model,
-                input: columnInt(statement, 5),
-                output: columnInt(statement, 6) + columnInt(statement, 9),
-                cacheWrite: columnInt(statement, 8),
-                cacheRead: columnInt(statement, 7),
-                cost: actualCost ?? estimatedCost)
-            entry?.costIsEstimate = actualCost == nil
+                id: id, date: date, model: session.model, input: input, output: output,
+                cacheWrite: cacheWrite, cacheRead: cacheRead, cost: cost)
+            entry?.costIsEstimate = session.actualCost == nil
             entry?.costUnavailable = true // Session totals cannot reconstruct per-request pricing.
             return entry
-        } ?? []
+        }
+
+        var days: [String: (calls: Int, firstAt: Date)] = [:]
+        for case let (calls, firstAt)? in slots.map(\.slot) {
+            let day = dayFormatter.string(from: firstAt)
+            let previous = days[day]
+            days[day] = ((previous?.calls ?? 0) + calls, min(previous?.firstAt ?? firstAt, firstAt))
+        }
+        guard !days.isEmpty else {
+            let single = entry(
+                id: "hermes|\(session.sessionID)", date: session.startedAt,
+                input: session.input, output: session.output,
+                cacheWrite: session.cacheWrite, cacheRead: session.cacheRead, cost: cost)
+            return single.map { [$0] } ?? []
+        }
+
+        let dayKeys = days.keys.sorted()
+        let weights = dayKeys.map { days[$0]?.calls ?? 0 }
+        let totalWeight = weights.reduce(0, +)
+        let input = apportion(session.input, weights: weights)
+        let output = apportion(session.output, weights: weights)
+        let cacheWrite = apportion(session.cacheWrite, weights: weights)
+        let cacheRead = apportion(session.cacheRead, weights: weights)
+        var costLeft = cost
+        return dayKeys.indices.compactMap { index in
+            var share: Double?
+            if let cost, let left = costLeft {
+                // The last day takes the remainder so the shares add back to the session cost.
+                share = index == dayKeys.count - 1
+                    ? left : cost * Double(weights[index]) / Double(totalWeight)
+                costLeft = left - (share ?? 0)
+            }
+            return entry(
+                id: "hermes|\(session.sessionID)|\(dayKeys[index])",
+                date: days[dayKeys[index]]?.firstAt ?? session.startedAt,
+                input: input[index], output: output[index],
+                cacheWrite: cacheWrite[index], cacheRead: cacheRead[index], cost: share)
+        }
+    }
+
+    /// Splits `total` in proportion to `weights` so the parts add up to `total` exactly
+    /// (largest remainder; ties go to the earlier index, so the result is deterministic).
+    /// Full-width arithmetic: a clamped token count times a message count overflows `Int`.
+    static func apportion(_ total: Int, weights: [Int]) -> [Int] {
+        let total = max(0, total)
+        let weights = weights.map { max(0, $0) }
+        let sum = weights.reduce(0, +)
+        guard sum > 0 else { return weights.map { _ in 0 } }
+        var parts: [Int] = []
+        var remainders: [(remainder: Int, index: Int)] = []
+        for (index, weight) in weights.enumerated() {
+            let product = total.multipliedFullWidth(by: weight)
+            let (quotient, remainder) = sum.dividingFullWidth(product)
+            parts.append(quotient)
+            remainders.append((remainder, index))
+        }
+        let leftover = total - parts.reduce(0, +)
+        let ranked = remainders.sorted {
+            $0.remainder != $1.remainder ? $0.remainder > $1.remainder : $0.index < $1.index
+        }
+        for item in ranked.prefix(leftover) { parts[item.index] += 1 }
+        return parts
     }
 
     // MARK: Incremental SQLite stores
