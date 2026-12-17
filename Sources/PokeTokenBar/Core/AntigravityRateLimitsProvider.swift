@@ -31,13 +31,15 @@ public struct AntigravityRateLimitsProvider: AntigravityLimitsProviding, Sendabl
     }()
 
     private let tokenCache: AntigravityTokenCache
+    private let urlSession: URLSession
 
     public init() {
-        self.init(tokenCache: .shared)
+        self.init(tokenCache: .shared, urlSession: .shared)
     }
 
-    init(tokenCache: AntigravityTokenCache) {
+    init(tokenCache: AntigravityTokenCache, urlSession: URLSession = .shared) {
         self.tokenCache = tokenCache
+        self.urlSession = urlSession
     }
 
     public var hasTokenFile: Bool {
@@ -74,36 +76,77 @@ public struct AntigravityRateLimitsProvider: AntigravityLimitsProviding, Sendabl
         endpoints.append(Self.primaryURL)
 
         var lastError: Error?
+        var sawUnresolvedForbidden = false
         for endpoint in endpoints {
-            var request = URLRequest(url: endpoint, timeoutInterval: 15)
-            request.httpMethod = "POST"
-            request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.setValue("antigravity/2.9.1", forHTTPHeaderField: "User-Agent")
-            request.httpBody = Data("{}".utf8)
-
             do {
-                let (data, response) = try await URLSession.shared.data(for: request)
-                if let http = response as? HTTPURLResponse {
-                    if http.statusCode == 200 {
-                        return try JSONDecoder().decode(AntigravityRateLimitStatus.self, from: data)
-                    }
-                    if http.statusCode == 429 {
-                        throw LimitsError.rateLimited(retryAfter: OAuthLimitsProvider.retryAfterSeconds(http))
-                    }
-                    if http.statusCode == 401 || http.statusCode == 403 {
-                        throw LimitsError.httpStatus(http.statusCode)
-                    }
-                    lastError = LimitsError.httpStatus(http.statusCode)
-                    continue
+                var (data, http) = try await postCloudCode(
+                    url: endpoint, accessToken: accessToken, body: Data("{}".utf8))
+                // Some accounts require the project from loadCodeAssist on quota requests (#501).
+                if http.statusCode == 403,
+                   let project = try await fetchProjectID(forQuotaURL: endpoint, accessToken: accessToken) {
+                    let body = try JSONEncoder().encode(["project": project])
+                    (data, http) = try await postCloudCode(url: endpoint, accessToken: accessToken, body: body)
                 }
-            } catch let error as LimitsError {
-                throw error
+                if http.statusCode == 200 {
+                    return try JSONDecoder().decode(AntigravityRateLimitStatus.self, from: data)
+                }
+                if http.statusCode == 403 {
+                    sawUnresolvedForbidden = true
+                }
+                lastError = LimitsError.httpStatus(http.statusCode)
             } catch {
-                lastError = error
+                try Task.checkCancellation()
+                switch error {
+                case LimitsError.httpStatus(401), LimitsError.rateLimited:
+                    throw error
+                default:
+                    lastError = error
+                }
             }
         }
+        // A failed fallback must not hide the quota 403 from the token refresh path.
+        if sawUnresolvedForbidden {
+            throw LimitsError.httpStatus(403)
+        }
         throw lastError ?? LimitsError.httpStatus(500)
+    }
+
+    private func postCloudCode(url: URL, accessToken: String, body: Data) async throws -> (Data, HTTPURLResponse) {
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("antigravity/2.9.1", forHTTPHeaderField: "User-Agent")
+        request.httpBody = body
+
+        let (data, response) = try await urlSession.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw URLError(.badServerResponse)
+        }
+        if http.statusCode == 429 {
+            throw LimitsError.rateLimited(retryAfter: OAuthLimitsProvider.retryAfterSeconds(http))
+        }
+        if http.statusCode == 401 {
+            throw LimitsError.httpStatus(http.statusCode)
+        }
+        return (data, http)
+    }
+
+    private func fetchProjectID(forQuotaURL quotaURL: URL, accessToken: String) async throws -> String? {
+        let loadURL = quotaURL.deletingLastPathComponent().appendingPathComponent("v1internal:loadCodeAssist")
+        let (data, http) = try await postCloudCode(
+            url: loadURL, accessToken: accessToken, body: Data("{}".utf8))
+        // A project lookup outage leaves the cached credential usable for the next poll.
+        if (500...599).contains(http.statusCode) {
+            throw LimitsError.httpStatus(http.statusCode)
+        }
+        guard http.statusCode == 200,
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let project = json["cloudaicompanionProject"] as? String,
+              !project.isEmpty else {
+            return nil
+        }
+        return project
     }
 }
 
