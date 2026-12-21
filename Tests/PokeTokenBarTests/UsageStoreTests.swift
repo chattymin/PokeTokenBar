@@ -1585,6 +1585,11 @@ final class UsageStoreTests: XCTestCase {
         // 오판하면 재로그인 안내 대신 "자격증명 없음"이 뜬다(CLAUDE.md 의 JSON null 금지 규칙).
         XCTAssertTrue(OAuthCredentialData.isAccountOAuthMissing(
             data(#"{"claudeAiOauth":null,"mcpOAuth":{}}"#)))
+        // Signing out can also blank the tokens while keeping plan fields. That needs the same
+        // sign-in prompt, not the "no credential" text that `credentialFormat` maps to.
+        let signedOut = data(#"{"claudeAiOauth":{"accessToken":"","refreshToken":"","subscriptionType":"max"},"mcpOAuth":{}}"#)
+        XCTAssertTrue(OAuthCredentialData.isAccountOAuthMissing(signedOut))
+        XCTAssertNil(OAuthCredentialData.credential(from: signedOut))
 
         // 파싱 자체는 계정 OAuth 가 있을 때만 성공한다.
         XCTAssertNil(OAuthCredentialData.credential(from: data(#"{"mcpOAuth":{}}"#)))
