@@ -46,6 +46,8 @@ final class ModelPricingTests: XCTestCase {
         XCTAssertEqual(ModelPricing.rate(for: "claude-opus-5-5"), .perMillion(4, 20, 5, 0.2))
         XCTAssertEqual(ModelPricing.rate(for: "claude-sonnet-5"), .perMillion(2, 10, 2.5, 0.2))
         XCTAssertEqual(ModelPricing.rate(for: "claude-sonnet-5-5"), .perMillion(2, 10, 2.5, 0.1))
+        XCTAssertEqual(ModelPricing.rate(for: "claude-opus-5-6"), .perMillion(4, 20, 5, 0.2))
+        XCTAssertEqual(ModelPricing.rate(for: "claude-sonnet-5-6"), .perMillion(2, 10, 2.5, 0.1))
     }
 
     /// The inverse of `testUnknownNamesNeverBorrowFamilyPrices`: that test guards against a
@@ -59,6 +61,7 @@ final class ModelPricingTests: XCTestCase {
         // so a row without a cache-write rate is unpriced in practice even when its input and
         // output columns are filled in.
         for model in ["claude-opus-5", "claude-opus-5-5", "claude-sonnet-5", "claude-sonnet-5-5",
+                      "claude-opus-5-6", "claude-sonnet-5-6",
                       "claude-opus-4-8", "claude-opus-4-7",
                       "claude-sonnet-4-6", "claude-haiku-4-5", "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2"] {
             let cost = try XCTUnwrap(
