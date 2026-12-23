@@ -865,6 +865,14 @@ read_when:
 
 ## 표시·UI
 
+- **A menu bar app without an Edit menu has no ⌘V.** AppKit sends ⌘V/⌘C/⌘X/⌘A/⌘Z to a text field
+  through the main menu's key equivalents. `_EmptyScene` creates a main menu with only a View item, so
+  none of them worked in the session key fields, the scan-folder and account fields, or the Pokédex
+  search. **Why it was missed:** the main menu is never visible in an
+  accessory app, and the session key tests checked layout and focus, not keyboard input.
+  → `EditMenu.install()` at launch. **Regression guard:** `EditMenuTests` sends key events through
+  `performKeyEquivalent` on the installed main menu; removing the Paste item fails it.
+
 - **A platform control's intrinsic width can widen the whole popover column.** On macOS 27.2 the
   popover's segmented tab bar is laid out at its intrinsic width (equal segments × the widest
   label), not the proposed 332pt. Japanese tabs measured 386pt: the picker widened the column,
