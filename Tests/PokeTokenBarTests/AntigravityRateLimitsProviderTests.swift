@@ -221,7 +221,7 @@ final class AntigravityRateLimitsProviderTests: XCTestCase {
 
         let file = tempDir.appendingPathComponent("antigravity-oauth-token")
         let cache = AntigravityTokenCache(tokenFileURLs: [file])
-        let provider = AntigravityRateLimitsProvider(tokenCache: cache)
+        let provider = AntigravityRateLimitsProvider(tokenCache: cache, environmentValue: { _ in nil })
 
         XCTAssertFalse(cache.hasTokenFile)
         XCTAssertFalse(provider.hasTokenFile)
@@ -239,6 +239,139 @@ final class AntigravityRateLimitsProviderTests: XCTestCase {
 
         XCTAssertTrue(cache.hasTokenFile)
         XCTAssertTrue(provider.hasTokenFile)
+    }
+
+    private static func fetchWithAICode(
+        statusCode: Int?, body: String, expectedURLs: [URL],
+        environment: [String: String] = [:], onAICodeRequest: (() throws -> Void)? = nil
+    ) async throws -> AntigravityRateLimitStatus {
+        AppEnv.allowLiveFetchForTesting = true
+        MockOAuthURLProtocol.reset()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            AppEnv.allowLiveFetchForTesting = false
+            MockOAuthURLProtocol.reset()
+            try? FileManager.default.removeItem(at: file)
+        }
+        try Data(#"{"token":{"access_token":"test-token"}}"#.utf8).write(to: file)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockOAuthURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let cache = AntigravityTokenCache(tokenFileURLs: [file], urlSession: session)
+        let provider = AntigravityRateLimitsProvider(
+            tokenCache: cache, urlSession: session, environmentValue: { environment[$0] })
+
+        var urls: [URL] = []
+        MockOAuthURLProtocol.requestHandler = { request in
+            let url = try XCTUnwrap(request.url)
+            urls.append(url)
+            if url == AntigravityRateLimitsProvider.aiCodeURL {
+                XCTAssertEqual(url.absoluteString, "https://aicode.googleapis.com/v1alpha/remote:getUserQuotaSummary")
+                XCTAssertEqual(request.httpMethod, "GET")
+                XCTAssertNil(MockOAuthURLProtocol.extractBodyData(from: request))
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-token")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), "antigravity/2.9.1")
+                try onAICodeRequest?()
+                guard let statusCode else { throw URLError(.timedOut) }
+                let response = try XCTUnwrap(HTTPURLResponse(
+                    url: url, statusCode: statusCode, httpVersion: nil, headerFields: nil))
+                return (response, Data(body.utf8))
+            }
+            let cloudCode = """
+            {"groups":[{"displayName":"Claude and GPT models","buckets":[
+              {"bucketId":"3p-5h","displayName":"Five Hour Limit Remaining","window":"5h","remainingFraction":1}
+            ]}]}
+            """
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(cloudCode.utf8))
+        }
+        defer { XCTAssertEqual(urls, expectedURLs) }
+        return try await provider.fetch()
+    }
+
+    func testCloudCodeOverrideSkipsAICode() async throws {
+        let environment = UsageEnvironment.resolve(
+            names: ["CLOUD_CODE_URL"], processEnvironment: ["CLOUD_CODE_URL": "https://proxy.example"],
+            shellLookup: { _ in [:] })
+        let quotaURL = try XCTUnwrap(URL(string: "https://proxy.example/v1internal:retrieveUserQuotaSummary"))
+        _ = try await Self.fetchWithAICode(
+            statusCode: 403, body: "", expectedURLs: [quotaURL], environment: environment)
+    }
+
+    func testCancellationDuringAICodeGETSkipsCloudCode() async throws {
+        let received = expectation(description: "AICode GET 수신")
+        let cancelled = DispatchSemaphore(value: 0)
+        let task = Task { @Sendable in
+            try await AntigravityRateLimitsProviderTests.fetchWithAICode(
+                statusCode: nil, body: "", expectedURLs: [AntigravityRateLimitsProvider.aiCodeURL]
+            ) {
+                received.fulfill()
+                XCTAssertEqual(cancelled.wait(timeout: .now() + 5), .success)
+                throw URLError(.cancelled)
+            }
+        }
+        await fulfillment(of: [received], timeout: 5)
+        task.cancel()
+        cancelled.signal()
+        do {
+            _ = try await task.value
+            XCTFail("요청 도중 취소한 작업이 한도 조회를 계속했습니다.")
+        } catch is CancellationError {
+            return
+        }
+    }
+
+    func testCancelledFetchSkipsQuotaRequests() async throws {
+        let task = Task { @Sendable in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await AntigravityRateLimitsProviderTests.fetchWithAICode(
+                statusCode: 403, body: "", expectedURLs: [])
+        }
+        do {
+            _ = try await task.value
+            XCTFail("취소된 요청이 한도 조회를 계속했습니다.")
+        } catch is CancellationError {
+            return
+        }
+    }
+
+    func testAICodeReturnsBothGroupsWithoutCloudCode() async throws {
+        let body = """
+        {"summary":{"response":{"groups":[
+          {"displayName":"Gemini Models","buckets":[
+            {"bucketId":"gemini-weekly","displayName":"Weekly Limit Remaining","window":"weekly","remainingFraction":0.0303287},
+            {"bucketId":"gemini-5h","displayName":"Five Hour Limit Remaining","window":"5h","remainingFraction":0}
+          ]},
+          {"displayName":"Claude and GPT models","buckets":[
+            {"bucketId":"3p-weekly","displayName":"Weekly Limit Remaining","window":"weekly","remainingFraction":1},
+            {"bucketId":"3p-5h","displayName":"Five Hour Limit Remaining","window":"5h","remainingFraction":1}
+          ]}
+        ]}}}
+        """
+        let status = try await Self.fetchWithAICode(statusCode: 200, body: body, expectedURLs: [AntigravityRateLimitsProvider.aiCodeURL])
+        XCTAssertEqual(status.groups.count, 2)
+        XCTAssertNotNil(status.thirdPartyGroup)
+        let gemini = try XCTUnwrap(status.geminiGroup)
+        XCTAssertEqual(gemini.fiveHourBucket?.usedPercent, 100)
+        XCTAssertEqual(try XCTUnwrap(gemini.weeklyBucket).usedPercent, 97, accuracy: 0.1)
+    }
+
+    func testAICodeFailuresFallBackToCloudCode() async throws {
+        for code in [401, 403, 404, 429, 503, nil] {
+            let status = try await Self.fetchWithAICode(
+                statusCode: code, body: #"{"summary":{"response":\#(sampleJSON)}}"#,
+                expectedURLs: [AntigravityRateLimitsProvider.aiCodeURL, AntigravityRateLimitsProvider.dailyURL])
+            XCTAssertNil(status.geminiGroup)
+            XCTAssertNotNil(status.thirdPartyGroup)
+        }
+    }
+
+    func testInvalidOrEmptyAICodeSummaryFallsBackToCloudCode() async throws {
+        for body in [sampleJSON, #"{"summary":{"response":{"groups":[]}}}"#] {
+            let status = try await Self.fetchWithAICode(statusCode: 200, body: body,
+                expectedURLs: [AntigravityRateLimitsProvider.aiCodeURL, AntigravityRateLimitsProvider.dailyURL])
+            XCTAssertNil(status.geminiGroup)
+            XCTAssertNotNil(status.thirdPartyGroup)
+        }
     }
 
     func testQuota403ResolvesProjectViaLoadCodeAssistAndRetries() async throws {
@@ -265,6 +398,9 @@ final class AntigravityRateLimitsProviderTests: XCTestCase {
         defer { MockOAuthURLProtocol.reset() }
         MockOAuthURLProtocol.requestHandler = { request in
             let url = try XCTUnwrap(request.url)
+            if url == AntigravityRateLimitsProvider.aiCodeURL {
+                return (HTTPURLResponse(url: url, statusCode: 403, httpVersion: nil, headerFields: nil)!, Data())
+            }
             recordedPaths.append(url.path)
             let bodyData = MockOAuthURLProtocol.extractBodyData(from: request) ?? Data()
             let bodyJSON = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
@@ -284,7 +420,8 @@ final class AntigravityRateLimitsProviderTests: XCTestCase {
         }
 
         let cache = AntigravityTokenCache(tokenFileURLs: [file], urlSession: session)
-        let provider = AntigravityRateLimitsProvider(tokenCache: cache, urlSession: session)
+        let provider = AntigravityRateLimitsProvider(
+            tokenCache: cache, urlSession: session, environmentValue: { _ in nil })
         let status = try await provider.fetch(allowKeychainPrompt: false)
 
         XCTAssertEqual(status.maxPrimaryUsedPercent, 50.0)
@@ -319,6 +456,9 @@ final class AntigravityRateLimitsProviderTests: XCTestCase {
         defer { MockOAuthURLProtocol.reset() }
         MockOAuthURLProtocol.requestHandler = { request in
             let url = try XCTUnwrap(request.url)
+            if url == AntigravityRateLimitsProvider.aiCodeURL {
+                return (HTTPURLResponse(url: url, statusCode: 403, httpVersion: nil, headerFields: nil)!, Data())
+            }
             if url.path.hasSuffix(":retrieveUserQuotaSummary") {
                 recordedHosts.append(url.host ?? "")
             }
@@ -332,7 +472,8 @@ final class AntigravityRateLimitsProviderTests: XCTestCase {
         }
 
         let cache = AntigravityTokenCache(tokenFileURLs: [file], urlSession: session)
-        let provider = AntigravityRateLimitsProvider(tokenCache: cache, urlSession: session)
+        let provider = AntigravityRateLimitsProvider(
+            tokenCache: cache, urlSession: session, environmentValue: { _ in nil })
         let status = try await provider.fetch(allowKeychainPrompt: false)
 
         XCTAssertEqual(status.maxPrimaryUsedPercent, 50.0)
@@ -361,6 +502,9 @@ final class AntigravityRateLimitsProviderTests: XCTestCase {
         defer { MockOAuthURLProtocol.reset() }
         MockOAuthURLProtocol.requestHandler = { request in
             let url = try XCTUnwrap(request.url)
+            if url == AntigravityRateLimitsProvider.aiCodeURL {
+                return (HTTPURLResponse(url: url, statusCode: 403, httpVersion: nil, headerFields: nil)!, Data())
+            }
             let status = url.path.hasSuffix(":loadCodeAssist") ? 429 : 403
             let response = try XCTUnwrap(HTTPURLResponse(
                 url: url, statusCode: status, httpVersion: nil, headerFields: ["Retry-After": "60"]))
@@ -368,14 +512,15 @@ final class AntigravityRateLimitsProviderTests: XCTestCase {
         }
 
         let cache = AntigravityTokenCache(tokenFileURLs: [file], urlSession: session)
-        let provider = AntigravityRateLimitsProvider(tokenCache: cache, urlSession: session)
+        let provider = AntigravityRateLimitsProvider(
+            tokenCache: cache, urlSession: session, environmentValue: { _ in nil })
         do {
             _ = try await provider.fetch(allowKeychainPrompt: false)
             XCTFail("Expected the project lookup to be rate limited")
         } catch {
             XCTAssertEqual(error as? LimitsError, .rateLimited(retryAfter: 60))
         }
-        XCTAssertEqual(MockOAuthURLProtocol.requestCount, 2)
+        XCTAssertEqual(MockOAuthURLProtocol.requestCount, 3)
     }
 
     func testQuota403RefreshesTokenWhenFallbackIsUnavailable() async throws {
@@ -410,7 +555,7 @@ final class AntigravityRateLimitsProviderTests: XCTestCase {
                 let refreshed = request.value(forHTTPHeaderField: "Authorization") == "Bearer new-fixture"
                 status = refreshed ? 200 : 403
                 body = refreshed ? self.sampleJSON : "{}"
-            case projectURL:
+            case AntigravityRateLimitsProvider.aiCodeURL, projectURL:
                 status = 403
                 body = "{}"
             default:
@@ -423,15 +568,18 @@ final class AntigravityRateLimitsProviderTests: XCTestCase {
         }
 
         let cache = AntigravityTokenCache(tokenFileURLs: [file], urlSession: session)
-        let provider = AntigravityRateLimitsProvider(tokenCache: cache, urlSession: session)
+        let provider = AntigravityRateLimitsProvider(
+            tokenCache: cache, urlSession: session, environmentValue: { _ in nil })
         let status = try await provider.fetch(allowKeychainPrompt: false)
 
         XCTAssertEqual(status.maxPrimaryUsedPercent, 50.0)
         XCTAssertEqual(requests, [
+            AntigravityRateLimitsProvider.aiCodeURL,
             AntigravityRateLimitsProvider.dailyURL,
             projectURL,
             AntigravityRateLimitsProvider.primaryURL,
             AntigravityRateLimitsProvider.googleTokenURL,
+            AntigravityRateLimitsProvider.aiCodeURL,
             AntigravityRateLimitsProvider.dailyURL,
         ])
     }
@@ -458,11 +606,15 @@ final class AntigravityRateLimitsProviderTests: XCTestCase {
         config.protocolClasses = [MockOAuthURLProtocol.self]
         let session = URLSession(configuration: config)
         let cache = AntigravityTokenCache(tokenFileURLs: [], urlSession: session)
-        let provider = AntigravityRateLimitsProvider(tokenCache: cache, urlSession: session)
+        let provider = AntigravityRateLimitsProvider(
+            tokenCache: cache, urlSession: session, environmentValue: { _ in nil })
 
         var projectAvailable = true
         MockOAuthURLProtocol.requestHandler = { request in
             let url = try XCTUnwrap(request.url)
+            if url == AntigravityRateLimitsProvider.aiCodeURL {
+                return (HTTPURLResponse(url: url, statusCode: 403, httpVersion: nil, headerFields: nil)!, Data())
+            }
             let status: Int
             let body: String
             if url == AntigravityRateLimitsProvider.googleTokenURL {

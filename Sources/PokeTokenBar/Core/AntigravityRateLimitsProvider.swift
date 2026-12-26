@@ -12,6 +12,7 @@ extension AntigravityLimitsProviding {
 }
 
 public struct AntigravityRateLimitsProvider: AntigravityLimitsProviding, Sendable {
+    public static let aiCodeURL = URL(string: "https://aicode.googleapis.com/v1alpha/remote:getUserQuotaSummary")!
     public static let primaryURL = URL(string: "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary")!
     public static let dailyURL = URL(string: "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary")!
     public static let googleTokenURL = URL(string: "https://oauth2.googleapis.com/token")!
@@ -32,12 +33,17 @@ public struct AntigravityRateLimitsProvider: AntigravityLimitsProviding, Sendabl
 
     private let tokenCache: AntigravityTokenCache
     private let urlSession: URLSession
+    private let environmentValue: @Sendable (String) -> String?
 
     public init() {
         self.init(tokenCache: .shared, urlSession: .shared)
     }
 
-    init(tokenCache: AntigravityTokenCache, urlSession: URLSession = .shared) {
+    init(
+        tokenCache: AntigravityTokenCache, urlSession: URLSession = .shared,
+        environmentValue: @escaping @Sendable (String) -> String? = UsageEnvironment.value
+    ) {
+        self.environmentValue = environmentValue
         self.tokenCache = tokenCache
         self.urlSession = urlSession
     }
@@ -65,12 +71,40 @@ public struct AntigravityRateLimitsProvider: AntigravityLimitsProviding, Sendabl
         }
     }
 
+    private struct AICodeEnvelope: Decodable {
+        struct Summary: Decodable {
+            let response: AntigravityRateLimitStatus
+        }
+        let summary: Summary
+    }
+
     private func fetchStatus(accessToken: String) async throws -> AntigravityRateLimitStatus {
         guard AppEnv.allowsLiveLimitsFetch else { throw LimitsError.liveFetchNotPermitted }
+
         var endpoints: [URL] = []
-        if let envURLString = UsageEnvironment.value("CLOUD_CODE_URL"),
-           let envURL = URL(string: envURLString + "/v1internal:retrieveUserQuotaSummary") {
-            endpoints.append(envURL)
+        // 사용자가 지정한 서버를 우선한다. 미설정 시에는 cloudcode-pa에서 Gemini가 빠질 수 있어 AICode부터 조회한다.
+        if let cloudCodeURL = environmentValue("CLOUD_CODE_URL") {
+            if let url = URL(string: cloudCodeURL + "/v1internal:retrieveUserQuotaSummary") {
+                endpoints.append(url)
+            }
+        } else {
+            var request = URLRequest(url: Self.aiCodeURL, timeoutInterval: 15)
+            request.httpMethod = "GET"
+            request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+            request.setValue("antigravity/2.9.1", forHTTPHeaderField: "User-Agent")
+            do {
+                try Task.checkCancellation()
+                let (data, response) = try await urlSession.data(for: request)
+                try Task.checkCancellation()
+                if (response as? HTTPURLResponse)?.statusCode == 200 {
+                    let status = try JSONDecoder().decode(AICodeEnvelope.self, from: data).summary.response
+                    if status.hasVisibleLimit { return status }
+                }
+            } catch let error as CancellationError {
+                throw error
+            } catch {
+                try Task.checkCancellation()
+            }
         }
         endpoints.append(Self.dailyURL)
         endpoints.append(Self.primaryURL)
