@@ -25,7 +25,7 @@ People using supported AI coding tools on a Mac. The installation and feature de
 - Official usage limits are available for Claude, Codex and Antigravity. Do not imply official limits for every provider.
 - Usage logs are not uploaded. The app makes network requests for provider usage/limits, Pokémon data and sprites, service status and updates. Do not claim it is completely offline.
 - Companions hatch, evolve and graduate into a collection. Growth difficulty is adjustable. Rare Candy and the token shop affect progress; a fixed completion time is not a promise.
-- The website supports English, Korean and Japanese. The app supports eight UI languages, including Russian; website language support is separate.
+- The website supports English, Korean and Japanese. The app supports nine UI languages, including Russian and Simplified Chinese (简体中文).
 - Supported Gen 1–5 forms are retained per individual through evolution, saving and export. Form-specific types, stats, abilities and moves are not modeled: metadata uses the default form.
 - Rare Candy supports quantity selection and an evolution/graduation preview with carryover; the Shop shows quantity and total price.
 - Monthly daily bars use a fixed full-month axis, stacking by provider with a legend when at least two providers have usage in the month. Hover shows total/per-provider usage, with cost when enabled; idle days retain weekly/monthly history.
