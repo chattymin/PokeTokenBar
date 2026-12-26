@@ -546,9 +546,13 @@ enum OAuthCredentialData {
     /// `json["claudeAiOauth"] == nil` 로 검사하면 안 된다. 명시적 JSON `null` 은 `NSNull` 로 디코드돼
     /// `!= nil` 이 참이 되므로, 로그아웃 상태(`"claudeAiOauth": null`)를 "값 있음"으로 오판해 재로그인
     /// 안내 대신 "자격증명 없음"을 띄운다. 딕셔너리로 캐스팅되는지로 판단한다.
+    ///
+    /// Signing out of Claude Code can also keep the `claudeAiOauth` object but blank its token
+    /// strings. That is the same "sign in again" state, not a malformed credential.
     static func isAccountOAuthMissing(_ data: Data) -> Bool {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
-        return (json["claudeAiOauth"] as? [String: Any]) == nil
+        guard let oauth = json["claudeAiOauth"] as? [String: Any] else { return true }
+        return (oauth["accessToken"] as? String ?? "").isEmpty
     }
 
     static func credential(from data: Data) -> Credential? {
