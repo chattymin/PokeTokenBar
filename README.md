@@ -97,10 +97,17 @@ Collect Rotom appliances, Shaymin's Land and Sky Formes, Deerling seasons, Unown
 </td>
 </tr>
 <tr>
+<td width="55%" valign="middle">
+<h3>Choose from nine languages</h3>
+Select <b>简体中文</b> in <b>Settings → General → Language</b> for Simplified Chinese. English, Korean, Japanese, Spanish, French, Portuguese, German, and Russian are also available. Pokémon names and details appear in English when a translation is missing.
+</td>
+<td width="45%" align="center"><img src="assets/screenshot-simplified-chinese.png" width="300" alt="General settings with 简体中文 selected as the interface language"></td>
+</tr>
+<tr>
 <td width="45%" align="center"><img src="assets/screenshot-provider-settings.png" width="300" alt="Provider switches in Settings with individual tools enabled and disabled"></td>
 <td width="55%" valign="middle">
 <h3>Tune it your way</h3>
-Choose which tools to track in <b>Settings → Tracked providers</b>. Turning one off stops reading that provider and excludes it from tabs, totals, Pokémon growth, and official-limit requests. Configure menu-bar items, refresh interval (1–15 min or manual), launch at login, and usage or companion alerts. Full <b>KO / EN / JA / ES / FR / PT / DE / RU</b> UI; Pokémon names and metadata fall back to English when a translation is unavailable.
+Choose which tools to track in <b>Settings → Tracked providers</b>. Turning one off stops reading that provider and excludes it from tabs, totals, Pokémon growth, and official-limit requests. Configure menu-bar items, refresh interval (1–15 min or manual), and usage or companion alerts. Enabling <b>Launch at login</b> adds PokeTokenBar to macOS Login Items. If macOS needs approval, the app opens Login Items for you. In text fields, use ⌘V to paste, ⌘A to select all, or ⌘Z to undo.
 </td>
 </tr>
 <tr>
@@ -120,7 +127,7 @@ The tokens you've already used are your currency. Buy several consumables at onc
 <tr>
 <td width="55%" valign="middle">
 <h3>📊 Official limits, now for Antigravity too</h3>
-Antigravity 2.0 and the IDE report real quota, not an estimate. Gemini models and Claude &amp; GPT models each get their own <b>5-hour</b> and <b>weekly</b> buckets with reset countdowns, alongside Claude Code and Codex. Background reads use the token file and can refresh OAuth credentials automatically; a manual refresh may still access the Keychain.
+Antigravity 2.0 and the IDE report real quota, not an estimate. Gemini models and Claude &amp; GPT models each get their own <b>5-hour</b> and <b>weekly</b> buckets with reset countdowns, alongside Claude Code and Codex. Background reads use the token file and can refresh OAuth credentials automatically; a manual refresh may still access the Keychain. For accounts that require a project ID, the app retrieves it automatically and retries the quota request.
 </td>
 <td width="45%" align="center"><img src="assets/screenshot-antigravity-limits.png" width="300" alt="Antigravity official limits — 5-hour and weekly buckets per model group"></td>
 </tr>
@@ -308,7 +315,7 @@ swift test                   # unit tests
 
 | Source | Used for | Notes |
 |---|---|---|
-| `~/.claude/projects/**/*.jsonl`, `<config folder>/projects/**/*.jsonl` | Claude Code daily/blocks/weekly/monthly | read directly; deduped by message id; cached incrementally |
+| `~/.claude/projects/**/*.jsonl`, `<config folder>/projects/**/*.jsonl` | Claude Code daily/blocks/weekly/monthly | read directly; deduped by message id; cached incrementally. Estimates for Claude Fable 5.2, Opus 5.6, and Sonnet 5.6 use each model’s standard API rates. |
 | `~/.claude.json`, `~/.claude-*/.claude.json` | Claude accounts: which config folders are logged in, and their names | only the `oauthAccount` block is used; folders from an exported `CLAUDE_CONFIG_DIR` or Settings → Advanced are added |
 | `~/.claude/history.jsonl`, `<config folder>/history.jsonl` | Claude tokens per account; the account used last | only session ids and prompt times are read, never the prompt text; only new lines are read |
 | `~/.gemini/tmp/**/chats/*.json(l)` | Gemini CLI daily/monthly | session records (`tokens` per message); weekly = daily sum |

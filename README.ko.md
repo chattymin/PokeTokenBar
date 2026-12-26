@@ -98,10 +98,17 @@ PokeTokenBar는 당신이 이미 태우고 있는 AI 코딩 토큰(Claude Code �
 </td>
 </tr>
 <tr>
+<td width="55%" valign="middle">
+<h3>9개 언어 중에서 선택</h3>
+중국어 간체를 쓰려면 <b>설정 → 일반 → 언어</b>에서 <b>简体中文</b>을 선택하세요. 한국어, 영어, 일본어, 스페인어, 프랑스어, 포르투갈어, 독일어, 러시아어도 지원합니다. 포켓몬 이름과 정보는 번역이 없으면 영어로 표시됩니다.
+</td>
+<td width="45%" align="center"><img src="assets/screenshot-simplified-chinese.png" width="300" alt="일반 설정에서 화면 언어로 简体中文을 선택한 모습"></td>
+</tr>
+<tr>
 <td width="45%" align="center"><img src="assets/screenshot-provider-settings-ko.png" width="300" alt="도구별 추적을 켜고 끄는 설정 화면"></td>
 <td width="55%" valign="middle">
 <h3>설정에서 취향대로</h3>
-<b>설정 → 추적할 프로바이더</b>에서 추적할 도구를 고르세요. 도구를 끄면 해당 프로바이더를 읽지 않고 탭·합계·포켓몬 성장·공식 한도 요청에서 제외합니다. 메뉴바 표시 항목, 새로고침 간격(1–15분/수동), 로그인 시 자동 시작, 사용량과 포켓몬 알림도 설정할 수 있어요. <b>한국어/영어/일본어/스페인어/프랑스어/포르투갈어/독일어/러시아어</b> UI를 지원하며 포켓몬 이름·정보에 번역이 없으면 영어를 사용합니다.
+<b>설정 → 추적할 프로바이더</b>에서 추적할 도구를 고르세요. 도구를 끄면 해당 프로바이더를 읽지 않고 탭·합계·포켓몬 성장·공식 한도 요청에서 제외합니다. 메뉴바 표시 항목, 새로고침 간격(1–15분 또는 수동), 사용량과 포켓몬 알림도 설정할 수 있습니다. <b>로그인 시 자동 시작</b>을 켜면 PokeTokenBar가 macOS 로그인 항목에 등록됩니다. 승인이 필요하면 앱이 로그인 항목 설정을 엽니다. 텍스트 입력란에서는 ⌘V로 붙여넣고, ⌘A로 전체를 선택하고, ⌘Z로 편집을 취소할 수 있습니다.
 </td>
 </tr>
 <tr>
@@ -121,7 +128,7 @@ PokeTokenBar는 당신이 이미 태우고 있는 AI 코딩 토큰(Claude Code �
 <tr>
 <td width="55%" valign="middle">
 <h3>📊 공식 한도, 이제 Antigravity 도</h3>
-Antigravity 2.0 과 IDE 가 추정치가 아닌 실제 할당량을 보고합니다. Gemini 모델군과 Claude &amp; GPT 모델군이 각각 <b>5시간</b>·<b>주간</b> 버킷과 리셋 카운트다운을 갖고, Claude Code·Codex 와 나란히 표시됩니다. 백그라운드에서는 토큰 파일을 읽고 OAuth 자격증명을 자동 갱신할 수 있습니다. 수동 갱신은 Keychain에 접근할 수 있습니다.
+Antigravity 2.0 과 IDE 가 추정치가 아닌 실제 할당량을 보고합니다. Gemini 모델군과 Claude &amp; GPT 모델군이 각각 <b>5시간</b>·<b>주간</b> 버킷과 리셋 카운트다운을 갖고, Claude Code·Codex 와 나란히 표시됩니다. 백그라운드에서는 토큰 파일을 읽고 OAuth 자격증명을 자동 갱신할 수 있습니다. 수동 갱신은 Keychain에 접근할 수 있습니다. 프로젝트 ID가 필요한 계정에서는 앱이 ID를 자동으로 조회해 한도를 다시 요청합니다.
 </td>
 <td width="45%" align="center"><img src="assets/screenshot-antigravity-limits-ko.png" width="300" alt="Antigravity 공식 한도 — 모델군별 5시간·주간 버킷"></td>
 </tr>
@@ -309,7 +316,7 @@ swift test                   # 단위 테스트
 
 | 소스 | 용도 | 비고 |
 |---|---|---|
-| `~/.claude/projects/**/*.jsonl`, `<설정 폴더>/projects/**/*.jsonl` | Claude Code daily/blocks/weekly/monthly | 직접 읽음; 메시지 id 로 중복제거; 증분 캐시 |
+| `~/.claude/projects/**/*.jsonl`, `<설정 폴더>/projects/**/*.jsonl` | Claude Code daily/blocks/weekly/monthly | 직접 읽음; 메시지 id 로 중복제거; 증분 캐시. Claude Fable 5.2, Opus 5.6, Sonnet 5.6의 비용은 각 모델의 표준 API 단가로 추정합니다. |
 | `~/.claude.json`, `~/.claude-*/.claude.json` | Claude 계정: 로그인된 설정 폴더와 계정 이름 | `oauthAccount` 블록만 사용; export 된 `CLAUDE_CONFIG_DIR` 과 설정 → 고급의 폴더도 포함 |
 | `~/.claude/history.jsonl`, `<설정 폴더>/history.jsonl` | 계정별 Claude 토큰; 마지막으로 사용한 계정 | 세션 id 와 프롬프트 시각만 읽고 프롬프트 내용은 읽지 않음; 새로 추가된 줄만 읽음 |
 | `~/.gemini/tmp/**/chats/*.json(l)` | Gemini CLI daily/monthly | 세션 레코드(메시지별 `tokens`); 주간 = daily 합산 |

@@ -98,10 +98,17 @@ PokeTokenBar は、あなたがすでに使っている AI コーディングト
 </td>
 </tr>
 <tr>
+<td width="55%" valign="middle">
+<h3>9言語から選択</h3>
+簡体字中国語を使うには、<b>設定 → 一般 → 言語</b>で<b>简体中文</b>を選びます。日本語、英語、韓国語、スペイン語、フランス語、ポルトガル語、ドイツ語、ロシア語にも対応しています。ポケモンの名前や情報に翻訳がない場合は英語で表示します。
+</td>
+<td width="45%" align="center"><img src="assets/screenshot-simplified-chinese.png" width="300" alt="一般設定の表示言語で「简体中文」を選択した画面"></td>
+</tr>
+<tr>
 <td width="45%" align="center"><img src="assets/screenshot-provider-settings-ja.png" width="300" alt="ツールごとの記録をオン・オフにする設定画面"></td>
 <td width="55%" valign="middle">
 <h3>設定はお好みで</h3>
-<b>設定 → 集計するプロバイダー</b>で記録するツールを選択。オフにすると、そのプロバイダーの読み取りを停止し、タブ・合計・ポケモンの成長・公式上限の取得から除外します。メニューバー表示項目、更新間隔（1–15分／手動）、ログイン時起動、使用量とパートナーの通知も設定できます。<b>韓国語／英語／日本語／スペイン語／フランス語／ポルトガル語／ドイツ語／ロシア語</b>の UI に対応し、ポケモンの名前・情報に翻訳がなければ英語を使います。
+<b>設定 → 集計するプロバイダー</b>で記録するツールを選択。オフにすると、そのプロバイダーの読み取りを停止し、タブ・合計・ポケモンの成長・公式上限の取得から除外します。メニューバーの表示項目、更新間隔（1〜15分または手動）、使用量やパートナーの通知も設定できます。<b>ログイン時に自動起動</b>をオンにすると、PokeTokenBar が macOS のログイン項目に登録されます。承認が必要な場合は、アプリがログイン項目の設定を開きます。テキスト入力欄では、⌘V で貼り付け、⌘A ですべてを選択、⌘Z で編集を取り消せます。
 </td>
 </tr>
 <tr>
@@ -121,7 +128,7 @@ PokeTokenBar は、あなたがすでに使っている AI コーディングト
 <tr>
 <td width="55%" valign="middle">
 <h3>📊 公式の上限、Antigravity にも</h3>
-Antigravity 2.0 と IDE が推定値ではなく実際のクォータを返します。Gemini モデル群と Claude &amp; GPT モデル群がそれぞれ <b>5時間</b>・<b>週間</b> のバケットとリセットのカウントダウンを持ち、Claude Code・Codex と並んで表示されます。バックグラウンドではトークンファイルを読み、OAuth 資格情報を自動更新できます。手動更新では Keychain にアクセスする場合があります。
+Antigravity 2.0 と IDE が推定値ではなく実際のクォータを返します。Gemini モデル群と Claude &amp; GPT モデル群がそれぞれ <b>5時間</b>・<b>週間</b> のバケットとリセットのカウントダウンを持ち、Claude Code・Codex と並んで表示されます。バックグラウンドではトークンファイルを読み、OAuth 資格情報を自動更新できます。手動更新では Keychain にアクセスする場合があります。 プロジェクト ID が必要なアカウントでは、アプリが ID を自動で取得し、上限を問い合わせ直します。
 </td>
 <td width="45%" align="center"><img src="assets/screenshot-antigravity-limits-ja.png" width="300" alt="Antigravity の公式上限 — モデル群ごとの5時間・週間バケット"></td>
 </tr>
@@ -309,7 +316,7 @@ swift test                   # ユニットテスト
 
 | ソース | 用途 | 備考 |
 |---|---|---|
-| `~/.claude/projects/**/*.jsonl`、`<設定フォルダ>/projects/**/*.jsonl` | Claude Code daily/blocks/weekly/monthly | 直接読み取り；メッセージ id で重複排除；増分キャッシュ |
+| `~/.claude/projects/**/*.jsonl`、`<設定フォルダ>/projects/**/*.jsonl` | Claude Code daily/blocks/weekly/monthly | 直接読み取り；メッセージ id で重複排除；増分キャッシュ。Claude Fable 5.2、Opus 5.6、Sonnet 5.6 のコストは、各モデルの標準 API 料金で見積もります。 |
 | `~/.claude.json`、`~/.claude-*/.claude.json` | Claude アカウント：ログイン中の設定フォルダとアカウント名 | `oauthAccount` ブロックのみ使用；エクスポートされた `CLAUDE_CONFIG_DIR` と設定 → 詳細のフォルダも対象 |
 | `~/.claude/history.jsonl`、`<設定フォルダ>/history.jsonl` | アカウントごとの Claude トークン；最後に使ったアカウント | セッション id とプロンプト時刻のみ読み取り、プロンプト本文は読みません；追加された行だけを読み取り |
 | `~/.gemini/tmp/**/chats/*.json(l)` | Gemini CLI daily/monthly | セッションレコード（メッセージ別 `tokens`）；週間 = daily 合算 |
