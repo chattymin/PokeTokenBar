@@ -179,6 +179,33 @@ struct LocalOmoProvider: UsageProvider {
     }
 }
 
+/// Local GJC (gajae-code) session usage. GJC is an oh-my-pi fork that writes pi-format session
+/// JSONL under `~/.gjc/agent/sessions/v2-<scope>/<ts>_<uuid>.jsonl` (subagents in a sibling
+/// `<ts>_<uuid>/` folder). No snapshot is created when the tree has no usage today.
+struct LocalGjcProvider: UsageProvider {
+    let id = "gjc"
+    let displayName = "GJC"
+    let cache: LocalUsageCache
+
+    init(cache: LocalUsageCache = .shared) { self.cache = cache }
+
+    func fetchDaily() async throws -> DailyUsage? {
+        let now = Date()
+        let entries = await cache.gjcEntries(modifiedSince: Calendar.current.startOfDay(for: now))
+        // GJC switches models and providers inside one session, so opt into the per-model
+        // breakdown, matching omp. Recorded `usage.cost` is GJC's price-table estimate.
+        return LocalUsageReader.daily(
+            entries: entries, localDay: LocalUsageReader.todayKey(), includeModels: true)
+    }
+
+    func fetchEnrichment() async -> ProviderEnrichment {
+        let now = Date()
+        let entries = await cache.gjcEntries(
+            modifiedSince: LocalUsageReader.enrichmentScanStart(now: now))
+        return .local(entries: entries, now: now)
+    }
+}
+
 /// Local-log parsing based Kimi Code provider (CLI `~/.kimi-code` and the Kimi desktop runtime).
 /// Data appears only when `sessions/**/agents/*/wire.jsonl` has `usage.record` lines (otherwise no
 /// snapshot → hidden in the UI). Kimi records no cost and the price table has no Kimi models, so
