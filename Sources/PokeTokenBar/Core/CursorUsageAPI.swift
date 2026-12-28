@@ -42,7 +42,7 @@ enum CursorUsageAPI {
     }
 
     private enum NetworkResult {
-        case success([LocalUsageReader.Entry])
+        case success([LocalUsageReader.Entry], endDate: Date)
         case failure(String)
         case authenticationRejected(String)
     }
@@ -56,8 +56,10 @@ enum CursorUsageAPI {
     /// Test hook — inject canned HTTP responses for pagination/auth tests.
     nonisolated(unsafe) static var transportForTesting: Transport?
     nonisolated(unsafe) static var cacheFileURLForTesting: URL?
-    /// Test hook — clock for the pagination deadline.
+    /// Test hook — clock for the pagination deadline and the cache age.
     nonisolated(unsafe) static var clockForTesting: (@Sendable () -> Date)?
+
+    private static func now() -> Date { clockForTesting?() ?? Date() }
 
     static func resetCacheForTesting() {
         cacheLock.lock()
@@ -100,9 +102,10 @@ enum CursorUsageAPI {
         let accountIdentifier = cacheAccountIdentifier(from: credential.accessToken)
 
         switch result {
-        case .success(let fresh):
+        case .success(let fresh, let endDate):
             storeCache(
                 entries: fresh,
+                fetchedAt: endDate,
                 accountIdentifier: accountIdentifier,
                 coveredSince: modifiedSince)
             AppLog.write("cursor api: fetched \(fresh.count) events")
@@ -112,7 +115,7 @@ enum CursorUsageAPI {
         case .failure(let reason), .authenticationRejected(let reason):
             AppLog.write("cursor api: fetch failed — \(reason)")
             if let stale = cachedEntries(accountIdentifier: accountIdentifier, modifiedSince: modifiedSince) {
-                let age = Date().timeIntervalSince(stale.fetchedAt)
+                let age = now().timeIntervalSince(stale.fetchedAt)
                 if age > cacheMaxAge {
                     AppLog.write("cursor api: disk cache expired (\(Int(age))s old), skipping")
                     return UsageResult(entries: [], isAuthoritative: false)
@@ -141,7 +144,7 @@ enum CursorUsageAPI {
             token: token,
             modifiedSince: modifiedSince,
             transport: transport) {
-        case .success(let entries):
+        case .success(let entries, _):
             return (entries, nil)
         case .failure(let reason), .authenticationRejected(let reason):
             return (nil, reason)
@@ -158,24 +161,23 @@ enum CursorUsageAPI {
         transport: Transport? = nil
     ) async -> NetworkResult {
         let send = transport ?? activeTransport()
-        let clock = clockForTesting ?? { Date() }
-        let now = clock()
+        let startedAt = now()
         let accountIdentifier = cacheAccountIdentifier(from: token)
-        var load = takePartialLoad(accountIdentifier: accountIdentifier, modifiedSince: modifiedSince, now: now)
-            ?? PartialLoad(accountIdentifier: accountIdentifier, startDate: modifiedSince, endDate: now)
+        var load = takePartialLoad(accountIdentifier: accountIdentifier, modifiedSince: modifiedSince)
+            ?? PartialLoad(accountIdentifier: accountIdentifier, startDate: modifiedSince, endDate: startedAt)
         if load.nextPage > 1 {
             AppLog.write("cursor api: resuming at page \(load.nextPage)")
         }
         // The dashboard endpoint expects epoch milliseconds as strings; ISO8601 makes it return 500.
         let startDate = epochMillisecondString(load.startDate)
         let endDate = epochMillisecondString(load.endDate)
-        let deadline = now.addingTimeInterval(fetchDeadline)
+        let deadline = startedAt.addingTimeInterval(fetchDeadline)
         var authMode = AuthMode.allCases[0]
         var authIndex = 0
 
         while load.nextPage <= maxPages {
             let page = load.nextPage
-            guard clock() < deadline else {
+            guard now() < deadline else {
                 keepPartialLoad(load)
                 return .failure("pagination deadline exceeded after page \(page - 1)")
             }
@@ -215,6 +217,7 @@ enum CursorUsageAPI {
                 continue
             }
             guard (200 ... 299).contains(status) else {
+                if status == 429 || status >= 500 { keepPartialLoad(load) }
                 let preview = String(data: data.prefix(160), encoding: .utf8)?
                     .replacingOccurrences(of: "\n", with: " ") ?? ""
                 return .failure("http \(status) on page \(page) (\(data.count) bytes) \(preview)")
@@ -242,7 +245,7 @@ enum CursorUsageAPI {
                                       page: page,
                                       eventCount: events.count)
             guard hasNext else {
-                return .success(LocalUsageReader.dedupKeepMax(load.entries))
+                return .success(LocalUsageReader.dedupKeepMax(load.entries), endDate: load.endDate)
             }
             guard !events.isEmpty else {
                 return .failure("pagination indicated next page but page \(page) was empty")
@@ -365,11 +368,12 @@ enum CursorUsageAPI {
 
     private static func storeCache(
         entries: [LocalUsageReader.Entry],
+        fetchedAt: Date,
         accountIdentifier: String,
         coveredSince: Date
     ) {
         let cache = DiskCache(
-            fetchedAt: Date(),
+            fetchedAt: fetchedAt,
             accountIdentifier: accountIdentifier,
             coveredSince: coveredSince,
             entries: LocalUsageReader.dedupKeepMax(entries))
@@ -385,8 +389,7 @@ enum CursorUsageAPI {
     /// everything after its `endDate`, so it may not get older than a cache we would still show.
     private static func takePartialLoad(
         accountIdentifier: String,
-        modifiedSince: Date,
-        now: Date
+        modifiedSince: Date
     ) -> PartialLoad? {
         cacheLock.lock()
         defer { cacheLock.unlock() }
@@ -394,7 +397,7 @@ enum CursorUsageAPI {
         guard let partialLoad,
               partialLoad.accountIdentifier == accountIdentifier,
               partialLoad.startDate <= modifiedSince,
-              now.timeIntervalSince(partialLoad.endDate) <= cacheMaxAge else { return nil }
+              now().timeIntervalSince(partialLoad.endDate) <= cacheMaxAge else { return nil }
         return partialLoad
     }
 

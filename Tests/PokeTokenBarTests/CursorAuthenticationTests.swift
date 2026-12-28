@@ -315,18 +315,49 @@ final class CursorAuthenticationTests: XCTestCase {
         XCTAssertEqual(server.windows.count, 2)
     }
 
-    func testUsageLoadResumesAfterTransportError() async throws {
+    func testResumedUsageLoadSurvivesTemporaryFailures() async throws {
+        for status in [nil, 429, 503] as [Int?] {
+            let name = "status \(String(describing: status))"
+            try seed(root, access: "token for \(name)", refresh: nil)
+            let server = PagedServer(pages: 100, start: Date())
+            CursorUsageAPI.clockForTesting = { server.now }
+            CursorUsageAPI.transportForTesting = { server.respond(to: $0) }
+            server.failure = (page: 97, status: status)
+
+            _ = await fetchUsage() // stops at the deadline after page 96
+            let failed = await fetchUsage()
+            XCTAssertFalse(failed.isAuthoritative, name)
+            server.failure = nil
+            let completed = await fetchUsage()
+            XCTAssertTrue(completed.isAuthoritative, name)
+            XCTAssertEqual(completed.entries.count, 100, name)
+            XCTAssertEqual(server.requestedPages, Array(1 ... 97) + Array(97 ... 100), name)
+            XCTAssertEqual(server.windows.count, 1, name)
+        }
+    }
+
+    /// A resumed load has no events after its window closed, so its cache age counts from there.
+    func testResumedUsageCacheExpiresSixHoursAfterItsWindowClosed() async throws {
         try seed(root, access: "token", refresh: nil)
-        let server = PagedServer(pages: 5, start: Date())
+        let server = PagedServer(pages: 3, start: Date())
         CursorUsageAPI.clockForTesting = { server.now }
         CursorUsageAPI.transportForTesting = { server.respond(to: $0) }
+        server.failure = (page: 3, status: nil)
+        _ = await fetchUsage()
 
-        server.failOncePage = 3
-        let first = await fetchUsage()
-        XCTAssertFalse(first.isAuthoritative)
-        let second = await fetchUsage()
-        XCTAssertEqual(second.entries.count, 5)
-        XCTAssertEqual(server.requestedPages, [1, 2, 3, 3, 4, 5])
+        server.now += 5 * 60 * 60
+        server.failure = nil
+        let resumed = await fetchUsage()
+        XCTAssertEqual(resumed.entries.count, 3)
+
+        server.failure = (page: 1, status: 503)
+        server.now += 30 * 60
+        let cached = await fetchUsage()
+        XCTAssertEqual(cached.entries.count, 3)
+        server.now += 60 * 60
+        let expired = await fetchUsage()
+        XCTAssertFalse(expired.isAuthoritative)
+        XCTAssertTrue(expired.entries.isEmpty)
     }
 
     func testInterruptedUsageLoadIsNotResumedForAnotherAccountOrWindowOrWhenOld() async throws {
@@ -342,10 +373,11 @@ final class CursorAuthenticationTests: XCTestCase {
             let server = PagedServer(pages: 3, start: Date())
             CursorUsageAPI.clockForTesting = { server.now }
             CursorUsageAPI.transportForTesting = { server.respond(to: $0) }
-            server.failOncePage = 3
+            server.failure = (page: 3, status: nil)
             _ = await CursorUsageAPI.fetchEntries(modifiedSince: since)
 
             try seed(root, access: testCase.account, refresh: nil)
+            server.failure = nil
             server.now += testCase.wait
             let result = await CursorUsageAPI.fetchEntries(modifiedSince: testCase.since)
             XCTAssertEqual(result.entries.count, 3, testCase.name)
@@ -357,7 +389,8 @@ final class CursorAuthenticationTests: XCTestCase {
     private final class PagedServer: @unchecked Sendable {
         let pages: Int
         var now: Date
-        var failOncePage: Int?
+        /// A `nil` status is a transport error.
+        var failure: (page: Int, status: Int?)?
         private(set) var requestedPages: [Int] = []
         private(set) var windows: Set<String> = []
 
@@ -372,9 +405,8 @@ final class CursorAuthenticationTests: XCTestCase {
             requestedPages.append(page)
             windows.insert("\(body["startDate"]!)-\(body["endDate"]!)")
             now += 1.25
-            if page == failOncePage {
-                failOncePage = nil
-                return nil
+            if let failure, failure.page == page {
+                return failure.status.map { (Data(), $0) }
             }
             let event: [String: Any] = [
                 "timestamp": CursorUsageAPI.epochMillisecondString(Date()),

@@ -94,10 +94,12 @@ read_when:
   fit into the 120-second deadline never loaded (#475): the deadline dropped every collected
   page, only a complete load reached the cache, and each refresh started again at page 1. The
   pagination tests stopped after two pages and had no clock, so none reached the deadline.
-  Keep the pages after a deadline or transport error and continue on the next refresh with the
-  same `startDate`/`endDate`; a new `endDate` would shift the remaining pages. An incomplete
-  load stays non-authoritative. `CursorAuthenticationTests` covers the resume, the fixed window,
-  and starting over for another account, an earlier window or a load older than the cache limit.
+  Keep the pages after a deadline, transport error, HTTP 429 or 5xx and continue on the next
+  refresh with the same `startDate`/`endDate`; a new `endDate` would shift the remaining pages.
+  An incomplete load stays non-authoritative, and the age of a finished one counts from its
+  `endDate`, not from its last page. `CursorAuthenticationTests` covers the resume, the fixed
+  window, the cache age, and starting over for another account, an earlier window or a load
+  older than the cache limit.
   This is the only paginated usage API in the app.
 
 - **A model-price test needs an independent bucket-level oracle.** Sonnet 5.5 copied Sonnet 5's
