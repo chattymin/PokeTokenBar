@@ -227,6 +227,13 @@ final class FloatingPetController: NSObject, NSWindowDelegate {
         var border: NSColor
     }
 
+    /// Centered above the pet, but moved sideways where the screen edge would cut off the text.
+    static func hoverCalloutOrigin(petFrame: NSRect, size: NSSize, visibleFrame: NSRect?) -> NSPoint {
+        var x = petFrame.midX - size.width / 2
+        if let visibleFrame { x = max(min(x, visibleFrame.maxX - size.width), visibleFrame.minX) }
+        return NSPoint(x: x, y: petFrame.maxY + 6)
+    }
+
     static func hoverCalloutColors(for appearance: NSAppearance) -> HoverCalloutColors {
         HoverCalloutColors(
             text: snapshot(NSColor.labelColor, for: appearance),
@@ -744,8 +751,8 @@ final class FloatingPetController: NSObject, NSWindowDelegate {
         hp.appearance = appearance
         hp.contentView = container
         hp.setContentSize(size)
-        let petFrame = pet.frame
-        hp.setFrameOrigin(NSPoint(x: petFrame.midX - size.width / 2, y: petFrame.maxY + 6))
+        hp.setFrameOrigin(Self.hoverCalloutOrigin(petFrame: pet.frame, size: size,
+                                                  visibleFrame: pet.screen?.visibleFrame))
         hp.orderFrontRegardless()
     }
 
