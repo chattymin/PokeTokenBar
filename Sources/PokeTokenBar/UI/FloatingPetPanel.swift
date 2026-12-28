@@ -1090,7 +1090,7 @@ struct FloatingPetView: View {
         var base = l.floatingPetHoverTokensOnly(usage)
         if let pct = limitUtilization {
             let percent = TokenFormatter.percent(UsageStore.displayPercent(pct, mode: mode))
-            base = l.floatingPetHoverWithLimit(usage, mode == .remaining ? l.percentRemaining(percent) : percent)
+            base = l.floatingPetHoverWithLimit(usage, mode == .remaining ? l.percentRemaining(percent) : l.percentUsed(percent))
         }
         if sulkIdle > 0 {
             let hours = Int(sulkIdle / 3600)

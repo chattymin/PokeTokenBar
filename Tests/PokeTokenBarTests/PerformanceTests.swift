@@ -320,7 +320,7 @@ final class FloatingPetEnergyTests: XCTestCase {
     }
 
     /// Hover tooltip is localized and pure — tokens always; limit % only when provided.
-    /// Remaining mode inverts the % and adds the self-describing suffix.
+    /// Both modes say which % it is; remaining mode also inverts the value.
     func testHoverTooltipBuilder() {
         let l = L(.en)
         XCTAssertEqual(
@@ -328,7 +328,8 @@ final class FloatingPetEnergyTests: XCTestCase {
             l.floatingPetHoverTokensOnly(TokenFormatter.grouped(12_345)))
         XCTAssertEqual(
             FloatingPetView.hoverTooltip(todayTokens: 12_345, limitUtilization: 42, mode: .used, l: l),
-            l.floatingPetHoverWithLimit(TokenFormatter.grouped(12_345), TokenFormatter.percent(42)))
+            l.floatingPetHoverWithLimit(TokenFormatter.grouped(12_345),
+                                        "\(TokenFormatter.percent(42)) used"))
         XCTAssertEqual(
             FloatingPetView.hoverTooltip(todayTokens: 12_345, limitUtilization: 42, mode: .remaining, l: l),
             l.floatingPetHoverWithLimit(TokenFormatter.grouped(12_345),

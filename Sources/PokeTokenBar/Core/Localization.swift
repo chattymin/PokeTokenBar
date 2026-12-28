@@ -395,6 +395,10 @@ struct L {
     func percentRemaining(_ percent: String) -> String {
         t("\(percent) 남음", "\(percent) left", "残り\(percent)", "\(percent) restante", "\(percent) restant", "\(percent) restante", "\(percent) übrig", "осталось \(percent)", "剩余 \(percent)")
     }
+    /// Floating pet hover text in used mode; the counterpart of `percentRemaining`.
+    func percentUsed(_ percent: String) -> String {
+        t("\(percent) 사용함", "\(percent) used", "\(percent) 使用", "\(percent) usado", "\(percent) utilisé", "\(percent) usado", "\(percent) verbraucht", "потрачено \(percent)", "已用 \(percent)")
+    }
     var allOffHint: String { t("전부 끄면 캐릭터만 표시됩니다", "All off shows only the character", "すべてオフにするとキャラクターのみ表示", "Si desactivas todo, solo se mostrará el personaje", "Tout désactiver n'affiche que le personnage", "Se desativar tudo, só o personagem aparece", "Wenn du alles ausschaltest, wird nur das Pokémon angezeigt", "Если всё выключить, будет виден только персонаж", "全部关闭时仅显示角色") }
     // MARK: 대표 포켓몬
     var representativePokemonLabel: String {
