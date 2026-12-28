@@ -320,7 +320,7 @@ final class FloatingPetEnergyTests: XCTestCase {
     }
 
     /// Hover tooltip is localized and pure — tokens always; limit % only when provided.
-    /// Remaining mode inverts the % and adds the self-describing suffix.
+    /// Both modes say which % it is; remaining mode also inverts the value.
     func testHoverTooltipBuilder() {
         let l = L(.en)
         XCTAssertEqual(
@@ -328,11 +328,32 @@ final class FloatingPetEnergyTests: XCTestCase {
             l.floatingPetHoverTokensOnly(TokenFormatter.grouped(12_345)))
         XCTAssertEqual(
             FloatingPetView.hoverTooltip(todayTokens: 12_345, limitUtilization: 42, mode: .used, l: l),
-            l.floatingPetHoverWithLimit(TokenFormatter.grouped(12_345), TokenFormatter.percent(42)))
+            l.floatingPetHoverWithLimit(TokenFormatter.grouped(12_345),
+                                        "\(TokenFormatter.percent(42)) used"))
         XCTAssertEqual(
             FloatingPetView.hoverTooltip(todayTokens: 12_345, limitUtilization: 42, mode: .remaining, l: l),
             l.floatingPetHoverWithLimit(TokenFormatter.grouped(12_345),
                                         l.percentRemaining(TokenFormatter.percent(58))))
+    }
+
+    /// The pet sits near the right edge by default, where a centered callout would lose the end of its text.
+    func testHoverCalloutStaysInsideTheScreen() {
+        let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        func origin(petX: CGFloat, width: CGFloat) -> NSPoint {
+            FloatingPetController.hoverCalloutOrigin(petFrame: NSRect(x: petX, y: 24, width: 96, height: 96),
+                                                     size: NSSize(width: width, height: 30), visibleFrame: screen)
+        }
+        for lang in AppLanguage.allCases {
+            let label = NSTextField(labelWithString: FloatingPetView.hoverTooltip(
+                todayTokens: 1_234_567, limitUtilization: 40, mode: .used, l: L(lang)))
+            label.font = .systemFont(ofSize: 11)
+            label.sizeToFit()
+            let width = label.bounds.width + 16
+            XCTAssertGreaterThan(1320 + 48 + width / 2, screen.maxX, "\(lang.rawValue): must reach the edge if centered")
+            XCTAssertLessThanOrEqual(origin(petX: 1320, width: width).x + width, screen.maxX, lang.rawValue)
+        }
+        XCTAssertEqual(origin(petX: 0, width: 200).x, 0, "left edge")
+        XCTAssertEqual(origin(petX: 600, width: 200), NSPoint(x: 548, y: 126), "centered away from the edges")
     }
 
     /// [회귀] 호버 콜아웃의 글자와 외곽선은 같은 appearance에서 해석되어야 한다.

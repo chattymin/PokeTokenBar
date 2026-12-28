@@ -57,6 +57,7 @@ final class LocalizationInterpolationTests: XCTestCase {
             expect(lang, "codexWindow(h)", l.codexWindow(420), "7")     // 420 min → 7 h / 420분 → 7시간
             expect(lang, "codexWindow(m)", l.codexWindow(37), "37")
             expect(lang, "percentRemaining", l.percentRemaining(a), a)
+            expect(lang, "percentUsed", l.percentUsed(a), a)
             expect(lang, "paceHint", l.paceHint(a), a)
             expect(lang, "paceDelta(+)", l.paceDelta(4242) ?? "", "4242")
             expect(lang, "paceDelta(-)", l.paceDelta(-4242) ?? "", "4242")
