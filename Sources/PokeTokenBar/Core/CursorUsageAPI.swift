@@ -25,6 +25,17 @@ enum CursorUsageAPI {
         }
     }
 
+    /// Pages collected before a load was interrupted. Every page of one load asks for the same
+    /// `startDate`/`endDate`, so new events cannot shift the pages that are still missing.
+    private struct PartialLoad {
+        let accountIdentifier: String
+        let startDate: Date
+        let endDate: Date
+        var nextPage = 1
+        var eventCount = 0
+        var entries: [LocalUsageReader.Entry] = []
+    }
+
     struct UsageResult: Sendable {
         let entries: [LocalUsageReader.Entry]
         let isAuthoritative: Bool
@@ -39,15 +50,19 @@ enum CursorUsageAPI {
     typealias Transport = @Sendable (URLRequest) async -> (Data, Int)?
 
     nonisolated(unsafe) private static var memoryCache: DiskCache?
+    nonisolated(unsafe) private static var partialLoad: PartialLoad?
     private static let cacheLock = NSLock()
 
     /// Test hook — inject canned HTTP responses for pagination/auth tests.
     nonisolated(unsafe) static var transportForTesting: Transport?
     nonisolated(unsafe) static var cacheFileURLForTesting: URL?
+    /// Test hook — clock for the pagination deadline.
+    nonisolated(unsafe) static var clockForTesting: (@Sendable () -> Date)?
 
     static func resetCacheForTesting() {
         cacheLock.lock()
         memoryCache = nil
+        partialLoad = nil
         cacheLock.unlock()
     }
 
@@ -143,18 +158,25 @@ enum CursorUsageAPI {
         transport: Transport? = nil
     ) async -> NetworkResult {
         let send = transport ?? activeTransport()
+        let clock = clockForTesting ?? { Date() }
+        let now = clock()
+        let accountIdentifier = cacheAccountIdentifier(from: token)
+        var load = takePartialLoad(accountIdentifier: accountIdentifier, modifiedSince: modifiedSince, now: now)
+            ?? PartialLoad(accountIdentifier: accountIdentifier, startDate: modifiedSince, endDate: now)
+        if load.nextPage > 1 {
+            AppLog.write("cursor api: resuming at page \(load.nextPage)")
+        }
         // The dashboard endpoint expects epoch milliseconds as strings; ISO8601 makes it return 500.
-        let startDate = epochMillisecondString(modifiedSince)
-        let endDate = epochMillisecondString(Date())
-        let deadline = Date().addingTimeInterval(fetchDeadline)
-        var page = 1
-        var globalIndex = 0
-        var collected: [LocalUsageReader.Entry] = []
+        let startDate = epochMillisecondString(load.startDate)
+        let endDate = epochMillisecondString(load.endDate)
+        let deadline = now.addingTimeInterval(fetchDeadline)
         var authMode = AuthMode.allCases[0]
         var authIndex = 0
 
-        while page <= maxPages {
-            guard Date() < deadline else {
+        while load.nextPage <= maxPages {
+            let page = load.nextPage
+            guard clock() < deadline else {
+                keepPartialLoad(load)
                 return .failure("pagination deadline exceeded after page \(page - 1)")
             }
 
@@ -180,6 +202,7 @@ enum CursorUsageAPI {
             authMode.apply(to: &request, token: token)
 
             guard let (data, status) = await send(request) else {
+                keepPartialLoad(load)
                 return .failure("transport error on page \(page)")
             }
             if status == 401 || status == 403 {
@@ -208,10 +231,10 @@ enum CursorUsageAPI {
             }
             for event in events {
                 if let entry = parseUsageEvent(
-                    event, rowIndex: globalIndex, modifiedSince: modifiedSince) {
-                    collected.append(entry)
+                    event, rowIndex: load.eventCount, modifiedSince: modifiedSince) {
+                    load.entries.append(entry)
                 }
-                globalIndex += 1
+                load.eventCount += 1
             }
 
             let hasNext = hasNextPage(pagination: object["pagination"] as? [String: Any],
@@ -219,12 +242,12 @@ enum CursorUsageAPI {
                                       page: page,
                                       eventCount: events.count)
             guard hasNext else {
-                return .success(LocalUsageReader.dedupKeepMax(collected))
+                return .success(LocalUsageReader.dedupKeepMax(load.entries))
             }
             guard !events.isEmpty else {
                 return .failure("pagination indicated next page but page \(page) was empty")
             }
-            page += 1
+            load.nextPage += 1
         }
 
         return .failure("pagination exceeded \(maxPages) pages")
@@ -356,6 +379,30 @@ enum CursorUsageAPI {
         if let data = try? JSONEncoder().encode(cache) {
             try? data.write(to: cacheFileURL(), options: .atomic)
         }
+    }
+
+    /// Hands out the interrupted load once, if it belongs to this account and window. It misses
+    /// everything after its `endDate`, so it may not get older than a cache we would still show.
+    private static func takePartialLoad(
+        accountIdentifier: String,
+        modifiedSince: Date,
+        now: Date
+    ) -> PartialLoad? {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        defer { partialLoad = nil }
+        guard let partialLoad,
+              partialLoad.accountIdentifier == accountIdentifier,
+              partialLoad.startDate <= modifiedSince,
+              now.timeIntervalSince(partialLoad.endDate) <= cacheMaxAge else { return nil }
+        return partialLoad
+    }
+
+    private static func keepPartialLoad(_ load: PartialLoad) {
+        guard load.nextPage > 1 else { return }
+        cacheLock.lock()
+        partialLoad = load
+        cacheLock.unlock()
     }
 
     // MARK: - HTTP helpers

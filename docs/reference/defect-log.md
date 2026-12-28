@@ -90,6 +90,16 @@ read_when:
   invalidation, local-root pairing, override isolation, grant failure/retry/rotation, bounded
   retries and the live grant gate. `CursorLimitsTests` now calls the real provider.
 
+- **An interrupted paginated load must keep its pages.** A Cursor account with more pages than
+  fit into the 120-second deadline never loaded (#475): the deadline dropped every collected
+  page, only a complete load reached the cache, and each refresh started again at page 1. The
+  pagination tests stopped after two pages and had no clock, so none reached the deadline.
+  Keep the pages after a deadline or transport error and continue on the next refresh with the
+  same `startDate`/`endDate`; a new `endDate` would shift the remaining pages. An incomplete
+  load stays non-authoritative. `CursorAuthenticationTests` covers the resume, the fixed window,
+  and starting over for another account, an earlier window or a load older than the cache limit.
+  This is the only paginated usage API in the app.
+
 - **A model-price test needs an independent bucket-level oracle.** Sonnet 5.5 copied Sonnet 5's
   cache-read rate ($0.20/MTok) although its official rate is $0.10; source-unpriced Claude logs
   therefore doubled that bucket's estimate. The standard-row test repeated the wrong literal,

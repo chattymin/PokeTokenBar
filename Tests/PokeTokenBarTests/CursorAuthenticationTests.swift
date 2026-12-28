@@ -26,6 +26,7 @@ final class CursorAuthenticationTests: XCTestCase {
         CursorAuthentication.transportForTesting = nil
         CursorAuthentication.resetForTesting()
         CursorUsageAPI.transportForTesting = nil
+        CursorUsageAPI.clockForTesting = nil
         CursorUsageAPI.cacheFileURLForTesting = nil
         CursorUsageAPI.resetCacheForTesting()
         CursorRateLimitsProvider.transportForTesting = nil
@@ -285,6 +286,106 @@ final class CursorAuthenticationTests: XCTestCase {
         CursorRateLimitsProvider.transportForTesting = { _ in (Data(), 401) }
         await assertLimitsError(401)
         XCTAssertEqual(CursorUsageAPI.sessionToken(), "other-account")
+    }
+
+    /// A heavy account needs more pages than fit into one 120 s deadline (#475).
+    func testUsageLoadResumesAfterDeadlineWithTheSameWindow() async throws {
+        try seed(root, access: "token", refresh: nil)
+        let server = PagedServer(pages: 150, start: Date())
+        CursorUsageAPI.clockForTesting = { server.now }
+        CursorUsageAPI.transportForTesting = { server.respond(to: $0) }
+        let since = Date().addingTimeInterval(-3600)
+
+        let first = await CursorUsageAPI.fetchEntries(modifiedSince: since)
+        XCTAssertFalse(first.isAuthoritative, "an incomplete load must not count as the full usage")
+        XCTAssertTrue(first.entries.isEmpty)
+        XCTAssertEqual(server.requestedPages, Array(1 ... 96))
+
+        let second = await CursorUsageAPI.fetchEntries(modifiedSince: since.addingTimeInterval(120))
+        XCTAssertTrue(second.isAuthoritative)
+        XCTAssertEqual(second.entries.count, 150)
+        XCTAssertEqual(server.requestedPages, Array(1 ... 150))
+        XCTAssertEqual(server.windows.count, 1, "a moving window would shift the remaining pages")
+
+        // The next load starts over with a new window; the finished one covers for it meanwhile.
+        let third = await CursorUsageAPI.fetchEntries(modifiedSince: since.addingTimeInterval(240))
+        XCTAssertTrue(third.isAuthoritative)
+        XCTAssertEqual(third.entries.count, 150)
+        XCTAssertEqual(server.requestedPages.suffix(96), Array(1 ... 96)[...])
+        XCTAssertEqual(server.windows.count, 2)
+    }
+
+    func testUsageLoadResumesAfterTransportError() async throws {
+        try seed(root, access: "token", refresh: nil)
+        let server = PagedServer(pages: 5, start: Date())
+        CursorUsageAPI.clockForTesting = { server.now }
+        CursorUsageAPI.transportForTesting = { server.respond(to: $0) }
+
+        server.failOncePage = 3
+        let first = await fetchUsage()
+        XCTAssertFalse(first.isAuthoritative)
+        let second = await fetchUsage()
+        XCTAssertEqual(second.entries.count, 5)
+        XCTAssertEqual(server.requestedPages, [1, 2, 3, 3, 4, 5])
+    }
+
+    func testInterruptedUsageLoadIsNotResumedForAnotherAccountOrWindowOrWhenOld() async throws {
+        let since = Date().addingTimeInterval(-3600)
+        let cases: [(name: String, account: String, since: Date, wait: TimeInterval)] = [
+            ("another account", "other-token", since, 0),
+            ("a window that starts earlier", "token", since.addingTimeInterval(-60), 0),
+            ("a load older than the cache limit", "token", since, 6 * 60 * 60 + 1),
+        ]
+        for testCase in cases {
+            CursorUsageAPI.resetCacheForTesting()
+            try seed(root, access: "token", refresh: nil)
+            let server = PagedServer(pages: 3, start: Date())
+            CursorUsageAPI.clockForTesting = { server.now }
+            CursorUsageAPI.transportForTesting = { server.respond(to: $0) }
+            server.failOncePage = 3
+            _ = await CursorUsageAPI.fetchEntries(modifiedSince: since)
+
+            try seed(root, access: testCase.account, refresh: nil)
+            server.now += testCase.wait
+            let result = await CursorUsageAPI.fetchEntries(modifiedSince: testCase.since)
+            XCTAssertEqual(result.entries.count, 3, testCase.name)
+            XCTAssertEqual(server.requestedPages, [1, 2, 3, 1, 2, 3], testCase.name)
+        }
+    }
+
+    /// One event per page and 1.25 s per request, about the speed reported in #475.
+    private final class PagedServer: @unchecked Sendable {
+        let pages: Int
+        var now: Date
+        var failOncePage: Int?
+        private(set) var requestedPages: [Int] = []
+        private(set) var windows: Set<String> = []
+
+        init(pages: Int, start: Date) {
+            self.pages = pages
+            now = start
+        }
+
+        func respond(to request: URLRequest) -> (Data, Int)? {
+            let body = try! JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            let page = body["page"] as! Int
+            requestedPages.append(page)
+            windows.insert("\(body["startDate"]!)-\(body["endDate"]!)")
+            now += 1.25
+            if page == failOncePage {
+                failOncePage = nil
+                return nil
+            }
+            let event: [String: Any] = [
+                "timestamp": CursorUsageAPI.epochMillisecondString(Date()),
+                "model": "gpt",
+                "tokenUsage": ["inputTokens": page],
+            ]
+            return (try! JSONSerialization.data(withJSONObject: [
+                "usageEventsDisplay": [event],
+                "pagination": ["hasNextPage": page < pages],
+            ]), 200)
+        }
     }
 
     private func fetchUsage() async -> CursorUsageAPI.UsageResult {
